@@ -1,8 +1,8 @@
-name: Build controller-enabled iPhone IPA
+name: Build controller and speed iPhone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [controller-support]
+    branches: [controller-speed]
     paths:
       - '.github/workflows/build-iphone.yml'
 permissions:
@@ -61,6 +61,28 @@ jobs:
           Path(os.environ["RUNNER_TEMP"], "ControllerTests.swift").write_text(shim + block + tests)
           PY
           xcrun swift "$RUNNER_TEMP/ControllerTests.swift"
+      - name: Test every speed multiplier
+        run: |
+          set -euo pipefail
+          cp ios/Packages/Emerald/Sources/AudioSync.swift "$RUNNER_TEMP/SpeedTests.swift"
+          cat >> "$RUNNER_TEMP/SpeedTests.swift" <<'SWIFT'
+          for speed in [1.0, 1.5, 2, 2.5, 3, 3.5, 4, 5] {
+            for refresh in [60, 120] {
+              let clock = AudioSync()
+              precondition(clock.ticks(at: 0, rate: 60, speed: speed) == 1)
+              var total = 0
+              for i in 1...(2 * refresh) {
+                total += clock.ticks(at: Double(i) / Double(refresh), rate: 60, speed: speed)
+              }
+              precondition(total == Int(120 * speed), "Incorrect speed: \(speed), \(refresh): \(total)")
+              clock.reset()
+              _ = clock.ticks(at: 0, rate: 60, speed: speed)
+              precondition(clock.ticks(at: 1, rate: 60, speed: speed) == (speed == 1 ? 4 : 12))
+            }
+          }
+          print("All eight speed multipliers passed")
+          SWIFT
+          xcrun swift "$RUNNER_TEMP/SpeedTests.swift"
       - name: Prepare iPhone build
         run: |
           set -euo pipefail
@@ -84,12 +106,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/package/Payload" "$RUNNER_TEMP/output"
           ditto "$app" "$RUNNER_TEMP/package/Payload/superdream.app"
           cd "$RUNNER_TEMP/package"
-          ditto -c -k --keepParent Payload "$RUNNER_TEMP/output/DreamConsole-controller-unsigned.ipa"
-          unzip -t "$RUNNER_TEMP/output/DreamConsole-controller-unsigned.ipa"
-          shasum -a 256 "$RUNNER_TEMP/output/DreamConsole-controller-unsigned.ipa"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/output/DreamConsole-controller-speed-unsigned.ipa"
+          unzip -t "$RUNNER_TEMP/output/DreamConsole-controller-speed-unsigned.ipa"
+          shasum -a 256 "$RUNNER_TEMP/output/DreamConsole-controller-speed-unsigned.ipa"
       - uses: actions/upload-artifact@v4
         with:
-          name: DreamConsole-controller-IPA
-          path: ${{ runner.temp }}/output/DreamConsole-controller-unsigned.ipa
+          name: DreamConsole-controller-speed-IPA
+          path: ${{ runner.temp }}/output/DreamConsole-controller-speed-unsigned.ipa
           if-no-files-found: error
           retention-days: 3
