@@ -19,7 +19,7 @@
     },
     ".github/workflows/build-iphone.yml": {
       "license": "MIT",
-      "sha256": "2e0c252ca8333ecdea2cad1582d5b453acc921501d5f205586f254a2d8a11014",
+      "sha256": "d757c30f22eb97d2515c8849186d12f1a9ca401007f9f224788adcb95488cf15",
       "source": ".github/workflows/build-iphone.yml"
     },
     ".github/workflows/source.yml": {
@@ -1289,7 +1289,7 @@
     },
     "ios/Packages/Emerald/Sources/App.swift": {
       "license": "PolyForm-Noncommercial-1.0.0",
-      "sha256": "288cd33424987004d8c110feaaed72f5bd27014b85d14ea7878e39df1654ed4a",
+      "sha256": "5e932d76d731902c02ee70a543fe24ec8581a8c4693fb4fb4aa1619bdd2f8179",
       "source": "ios/Packages/Emerald/Sources/App.swift"
     },
     "ios/Packages/Emerald/Sources/Apprentice.h": {
@@ -1374,7 +1374,7 @@
     },
     "ios/Packages/Emerald/Sources/AudioSync.swift": {
       "license": "PolyForm-Noncommercial-1.0.0",
-      "sha256": "b2adcd36f3fce4dd837339c7f7242edee5ecb09076afd3b61d853f75c577010b",
+      "sha256": "d5582b4dc8535191eb7da104a7baae3420443077673cdd5d4e96053560e04306",
       "source": "ios/Packages/Emerald/Sources/AudioSync.swift"
     },
     "ios/Packages/Emerald/Sources/Awakening.swift": {
@@ -1904,7 +1904,7 @@
     },
     "ios/Packages/Emerald/Sources/Controls.swift": {
       "license": "PolyForm-Noncommercial-1.0.0",
-      "sha256": "2bb94ab3236b99edc5ecb5fd3ba7df9d440cb3ca79890543155e498103d1e311",
+      "sha256": "579c262fab537c2e1a9833928ffc4db8edf490d3fccc1b101227594cba92c4ef",
       "source": "ios/Packages/Emerald/Sources/Controls.swift"
     },
     "ios/Packages/Emerald/Sources/CrawdauntRig.swift": {
