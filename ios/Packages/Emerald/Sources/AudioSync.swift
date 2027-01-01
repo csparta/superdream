@@ -26,8 +26,9 @@ final class AudioSync {
 
   /// Start immediately, then round elapsed cartridge time to the nearest frame.
   /// Flooring elapsed time skips the second refresh at 59.73 Hz on 60 Hz.
-  func ticks(at timestamp: Double, rate: Double) -> Int {
-    guard timestamp.isFinite, timestamp >= 0, rate.isFinite, rate > 0 else { return 0 }
+  func ticks(at timestamp: Double, rate: Double, speed: Double = 1) -> Int {
+    guard timestamp.isFinite, timestamp >= 0, rate.isFinite, rate > 0,
+      speed.isFinite, speed >= 1, speed <= 5 else { return 0 }
     guard let previous = last else {
       last = timestamp
       preroll.start(at: timestamp, sessionStep: sessionStep)
@@ -38,12 +39,14 @@ final class AudioSync {
     // A 100 ms hitch would publish six batches into a five-batch queue.
     // Leave a tick of headroom for the next refresh. Retain fractional
     // phase, never a backlog of stale inputs to run again on that refresh.
-    let elapsed = (timestamp - previous) * rate
-    if elapsed >= Double(Self.maxTicks) { return Self.maxTicks }
+    let elapsed = (timestamp - previous) * rate * speed
+    // Extra ticks are only allowed while the real-time audio engine is stopped.
+    let limit = speed == 1 ? Self.maxTicks : 12
+    if elapsed >= Double(limit) { return limit }
     credit += elapsed
     let due = Int(credit)
     credit -= Double(due)
-    return due
+    return min(due, limit)
   }
 
   /// The display and engine can start in either order. Publish just one
