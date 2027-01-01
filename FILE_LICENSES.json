@@ -17,6 +17,11 @@
       "sha256": "3f28225fccf89c51d66066a2632b522e3a42ca2cd459bed0c47e638903d06dfa",
       "source": ".github/PULL_REQUEST_TEMPLATE.md"
     },
+    ".github/workflows/build-iphone.yml": {
+      "license": "MIT",
+      "sha256": "2e0c252ca8333ecdea2cad1582d5b453acc921501d5f205586f254a2d8a11014",
+      "source": ".github/workflows/build-iphone.yml"
+    },
     ".github/workflows/source.yml": {
       "license": "MIT",
       "sha256": "406b1b9cd82a2024c0f29ffb309b10793960af7f3b88b8092424c06fd1fbc152",
@@ -1284,7 +1289,7 @@
     },
     "ios/Packages/Emerald/Sources/App.swift": {
       "license": "PolyForm-Noncommercial-1.0.0",
-      "sha256": "f1c7d61c600ca92d84b3086da3a3e0e3eb3b5b3e284127816f6a7c25fa508210",
+      "sha256": "288cd33424987004d8c110feaaed72f5bd27014b85d14ea7878e39df1654ed4a",
       "source": "ios/Packages/Emerald/Sources/App.swift"
     },
     "ios/Packages/Emerald/Sources/Apprentice.h": {
@@ -2199,7 +2204,7 @@
     },
     "ios/Packages/Emerald/Sources/EncounterHUD.swift": {
       "license": "PolyForm-Noncommercial-1.0.0",
-      "sha256": "53f93cc3a602030ad50706b93b96205ffccbf275ab60fe072d1f7194c187cd40",
+      "sha256": "443c9fc87bfd686deefdf9f6339523c9cadd22a6f9de73b4ef8a9870abfc089e",
       "source": "ios/Packages/Emerald/Sources/EncounterHUD.swift"
     },
     "ios/Packages/Emerald/Sources/Evolution.c": {
