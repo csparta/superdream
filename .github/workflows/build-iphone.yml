@@ -1,0 +1,51 @@
+name: Build iPhone IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-iphone.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare iPhone build
+        run: |
+          set -euo pipefail
+          command -v cmake || brew install cmake
+          command -v xcodegen || brew install xcodegen
+          xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
+          ./setup phone --independent --name "Dream Console" --bundle-id org.csparta.dreamconsole
+      - name: Compile physical iPhone app
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/superdream.xcodeproj -scheme superdream -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DD" \
+            ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/DD/Build/Products/Release-iphoneos/superdream.app"
+          test -d "$app"
+          test -f "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -Fx iPhoneOS
+          mkdir -p "$RUNNER_TEMP/package/Payload" "$RUNNER_TEMP/output"
+          ditto "$app" "$RUNNER_TEMP/package/Payload/superdream.app"
+          cd "$RUNNER_TEMP/package"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/output/DreamConsole-unsigned.ipa"
+          unzip -t "$RUNNER_TEMP/output/DreamConsole-unsigned.ipa"
+          shasum -a 256 "$RUNNER_TEMP/output/DreamConsole-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DreamConsole-unsigned-IPA
+          path: ${{ runner.temp }}/output/DreamConsole-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 3
