@@ -83,6 +83,16 @@ private final class PhysicalGamepad {
   private weak var controller: GCController?
   private var state = PhysicalPadState()
   var connected: Bool { controller != nil }
+  private var speedHeld = false
+
+  // X has no GBA binding; use its rising edge to cycle the speed.
+  func nextSpeedRequested() -> Bool {
+    let selected = GCController.controllers().first { $0 === controller && $0.extendedGamepad != nil }
+      ?? GCController.controllers().first { $0.extendedGamepad != nil }
+    let held = selected?.extendedGamepad?.buttonX.isPressed == true
+    defer { speedHeld = held }
+    return held && !speedHeld
+  }
 
   func merge(into pad: inout Pad, free: Bool) {
     let candidates = GCController.controllers()
@@ -126,6 +136,30 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
   #endif
   private let audio = CartridgeAudio()
   private let physicalGamepad = PhysicalGamepad()
+  private static let speeds: [Double] = [1, 1.5, 2, 2.5, 3, 3.5, 4, 5]
+  private var speed = 1.0
+  private let speedButton = UIButton(type: .system)
+
+  private func speedTitle(_ value: Double) -> String { String(format: "%g×", value) }
+  private func configureSpeed() {
+    speedButton.configuration?.title = speedTitle(speed)
+    speedButton.accessibilityLabel = "Game speed"
+    speedButton.accessibilityValue = speedTitle(speed)
+    speedButton.menu = UIMenu(title: "Game speed (X to cycle)", children: Self.speeds.map { value in
+      UIAction(title: speedTitle(value), state: value == speed ? .on : .off) { [weak self] _ in
+        self?.selectSpeed(value)
+      }
+    })
+  }
+  private func selectSpeed(_ value: Double) {
+    guard Self.speeds.contains(value), value != speed else { return }
+    // Audio is intentionally muted above 1×: the PCM queue is a real-time
+    // consumer and would otherwise drop samples or play distorted sound.
+    audio.pause()
+    speed = value
+    configureSpeed()
+    if speed == 1, game != nil { audio.start() }
+  }
   let controls = Controls()
   // The 3D field has its own controls. The key set stays for the original
   // picture, other cartridges and the older UI tests, which look for keys.
@@ -333,6 +367,14 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     sheets = view.subviews.filter { !others.contains($0) }
     openingHUD.install(in: view, controls: controls)
     clockHUD.install(in: view, controls: controls)
+    speedButton.configuration = .filled()
+    speedButton.configuration?.cornerStyle = .capsule
+    speedButton.configuration?.baseBackgroundColor = UIColor.black.withAlphaComponent(0.72)
+    speedButton.configuration?.baseForegroundColor = .white
+    speedButton.showsMenuAsPrimaryAction = true
+    speedButton.layer.zPosition = 100
+    configureSpeed()
+    view.addSubview(speedButton)
     encounterHUD.plated = native
     pairHUD.plated = native
     encounterHUD.revert = { [weak self] in self?.flip() }
@@ -521,6 +563,8 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       return renderer.ready(session)
     }
     game = session
+    speed = 1
+    configureSpeed()
     unclaimedTicks = 0
     waitingSince = nil
     preparation.stopAnimating()
@@ -656,6 +700,8 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     let division = game.original || game.playingOpening ? hinge : nil
     let layout = Layout(view.bounds, division: division, classic: !game.field)
     let safe = view.safeAreaInsets
+    // Keep the speed selector separate from Library and GBA/3D controls.
+    speedButton.frame = CGRect(x: view.bounds.midX - 38, y: max(8, safe.top + 5), width: 76, height: 36)
     let wide = living || covered
     let scene = wide ? Layout(world: view.bounds, safe: safe, division: nil) : layout
     let sheet = wide ? Layout(world: view.bounds, safe: .zero, division: nil) : layout
@@ -710,7 +756,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     // Wherever the original picture is shown upright, it goes from edge to edge above its own hardware.
     let still = game.original || game.playingOpening || native && renderer?.transform.active == true
     let upright =
-      controls.deckAvailable
+      controls.deckAvailable && game.profile == nil
       ? DeckPlan(view.bounds, safe: safe, division: still ? hinge : nil) : nil
     let plan = still || !game.field ? upright : nil
     if let upright, plan != nil || wide { available = upright.framed }
@@ -797,7 +843,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     let modal = presentedViewController ?? parent?.presentedViewController
     let hidden = modal != nil && !isOpeningFromLibrary(modal)
     link?.isPaused = hidden
-    if !hidden && game != nil { audio.start() }
+    if !hidden && game != nil && speed == 1 { audio.start() }
   }
   // A first-time Metal compile can outlast the approach to an arena.
   // Keep the last drawable and pause input sampling at this exact tick.
@@ -852,7 +898,10 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     guard let game, screen.bounds.width > 0 else { return }
     last = sender.timestamp
     let field = game.profile as? EmeraldProfile
-    let due = audio.clock.ticks(at: sender.timestamp, rate: game.rate)
+    if physicalGamepad.nextSpeedRequested(), let index = Self.speeds.firstIndex(of: speed) {
+      selectSpeed(Self.speeds[(index + 1) % Self.speeds.count])
+    }
+    let due = audio.clock.ticks(at: sender.timestamp, rate: game.rate, speed: speed)
     let resumedFrame = waitingSince != nil
     if resumedFrame {
       if game.pending {
@@ -873,7 +922,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       sender, moving: walking || strike,
       display: view.window?.screen)
     let fast = motion.fast && sender.targetTimestamp - sender.timestamp < 1 / 66.0
-    let smooth = canMove && fast && !strike
+    let smooth = speed == 1 && canMove && fast && !strike
     if !smooth { previousField = nil }
     for i in 0..<ticks {
       if roaming != living {
@@ -916,12 +965,13 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       }
       tactile.update(game.original ? nil : (game.profile as? EmeraldProfile)?.encounter,
                      at: sender.targetTimestamp)
-      audio.sample(game)
+      if speed == 1 { audio.sample(game) }
       if game.pending {
         holdScene(game, at: sender.timestamp)
         return
       }
     }
+    if speed > 1 { gameClearAudio() }
     // Keep the last complete panel and its drawable together on a handoff.
     if game.awaitingPresentation { return }
     // HUD timers and the cartridge advance together, even on a 120 Hz panel.
@@ -929,7 +979,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     if !living || previousMap != field?.mapID || covered || renderer?.transform.active == true {
       previousField = nil
     }
-    subframe = (smooth || (fast && strike)) ? Float(audio.clock.fraction) : 1
+    subframe = speed == 1 && (smooth || (fast && strike)) ? Float(audio.clock.fraction) : 1
     #if DEBUG && PERF_TRACE
       PhoneLog.shared.tick(walking: living && (field?.follow.walking ?? 0) != 0, interpolated: previousField != nil)
     #endif
@@ -1029,6 +1079,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       var around = TouchField()
       touch.update(touchFieldRead(&around) ? around : nil, stage: stage)
     }
+    view.bringSubviewToFront(speedButton)
     #if DEBUG
       if case .town(let p, _) = game.presentation {
         controls.stick.accessibilityValue =
