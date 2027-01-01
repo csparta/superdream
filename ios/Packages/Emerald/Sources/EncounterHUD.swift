@@ -422,6 +422,7 @@ final class EncounterHUD: UIView {
   private var keys = [Command]()
   private weak var event: Encounter?
   private var signature = "", page = ""
+  var controllerNavigation = false
   private let board = StageBoard()
   private let headline = TakeTitle()
   private var menuTop: CGFloat = 0
@@ -593,7 +594,7 @@ final class EncounterHUD: UIView {
     let next =
       "\(card?.result ?? "")/\(ending)/\(bagKey)/\(demonstrate)/\(capture != nil)/\(release != nil)/\(gain?.totals.description ?? "-")/\(e.duel.active && e.duel.choices)/\(e.sending)/\(result)/\(e.mode)/\(hidden)/\(shot?.move.rawValue ?? "")/\(shot?.side ?? 0)"
     let key =
-      "\(e.duel.reorderFrom ?? -1)/\(recorded)/\(palace)/\(safari?.balls ?? -1)/\(e.cursor)/\(e.duel.allyStatus)/\(e.duel.foeStatus)/\(a.level)/\(b.level)/\(e.opponentName)/\(e.name)/\(e.duel.moves)/\(next)/\(e.opponentOnly)/\(e.starter)/\(e.caption)/\(a.hp)/\(b.hp)/\(a.pp1)/\(a.pp2)"
+      "\(controllerNavigation)/\(e.duel.reorderFrom ?? -1)/\(recorded)/\(palace)/\(safari?.balls ?? -1)/\(e.cursor)/\(e.duel.allyStatus)/\(e.duel.foeStatus)/\(a.level)/\(b.level)/\(e.opponentName)/\(e.name)/\(e.duel.moves)/\(next)/\(e.opponentOnly)/\(e.starter)/\(e.caption)/\(a.hp)/\(b.hp)/\(a.pp1)/\(a.pp2)"
     if key == signature { return }
     signature = key
     let entering = next != page
@@ -697,13 +698,13 @@ final class EncounterHUD: UIView {
           && e.duel.reorderFrom == nil && options.count > 1
         k.reorder.isEnabled = movable
         k.accessibilityHint = movable ? "Touch and hold to reorder" : nil
-        if e.mode == 5 && e.duel.reorderFrom != nil { k.demonstrate(i == Int(e.cursor)) }
-        k.isUserInteractionEnabled = !demonstrate
-        k.accessibilityTraits = demonstrate ? [.staticText] : [.button]
-        if demonstrate {
-          let index = bag.map { $0.actionCount == 0 ? $0.cursor : $0.actionCursor } ?? e.cursor
-          k.demonstrate(i == Int(index))
+        let navigating = controllerNavigation && options.count > 1
+        let cursor = bag.map { $0.actionCount == 0 ? $0.cursor : $0.actionCursor } ?? e.cursor
+        if demonstrate || (e.mode == 5 && e.duel.reorderFrom != nil) || navigating {
+          k.demonstrate(i == Int(cursor))
         }
+        k.isUserInteractionEnabled = !demonstrate
+        k.accessibilityTraits = demonstrate ? [.staticText] : navigating && i == Int(cursor) ? [.button, .selected] : [.button]
       }
     }
     setNeedsLayout()
