@@ -1,8 +1,8 @@
-name: Build iPhone IPA
+name: Build controller-enabled iPhone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [controller-support]
     paths:
       - '.github/workflows/build-iphone.yml'
 permissions:
@@ -17,6 +17,50 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Test controller state and menu direction mapping
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          source = Path("ios/Packages/Emerald/Sources/App.swift").read_text()
+          block = source.split("// BEGIN controller input", 1)[1].split("// END controller input", 1)[0]
+          shim = """
+          import simd
+          typealias V2 = SIMD2<Float>
+          struct Pad {
+            var keys: Int32 = 0, taps: Int32 = 0
+            var stick = V2.zero
+          }
+          """
+          tests = """
+          private func test() {
+            var state = PhysicalPadState()
+            var pad = Pad()
+            precondition(PhysicalPadState.axis(0.1, 0.1) == .zero)
+            state.merge(1 | 8 | 256, axis: V2(0, -1), free: false, into: &pad)
+            precondition(pad.keys == 1 | 8 | 256 | 64)
+            precondition(pad.taps == 1 | 8 | 256)
+            precondition(pad.stick == .zero)
+            pad = Pad()
+            state.merge(1, axis: V2(-1, 0), free: false, into: &pad)
+            precondition(pad.keys == 1 | 32 && pad.taps == 0)
+            pad = Pad()
+            state.merge(0, axis: .zero, free: false, into: &pad)
+            precondition(pad.keys == 0 && pad.taps == 0)
+            state.merge(2, axis: V2(1, 0), free: true, into: &pad)
+            precondition(pad.keys == 2 && pad.taps == 2 && pad.stick == V2(1, 0))
+            state.reset()
+            pad = Pad(keys: 512, taps: 512, stick: .zero)
+            state.merge(4, axis: V2(0, 1), free: false, into: &pad)
+            precondition(pad.keys == 512 | 4 | 128 && pad.taps == 512 | 4)
+            print("Controller state tests passed")
+          }
+          test()
+          """
+          Path(os.environ["RUNNER_TEMP"], "ControllerTests.swift").write_text(shim + block + tests)
+          PY
+          xcrun swift "$RUNNER_TEMP/ControllerTests.swift"
       - name: Prepare iPhone build
         run: |
           set -euo pipefail
@@ -40,12 +84,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/package/Payload" "$RUNNER_TEMP/output"
           ditto "$app" "$RUNNER_TEMP/package/Payload/superdream.app"
           cd "$RUNNER_TEMP/package"
-          ditto -c -k --keepParent Payload "$RUNNER_TEMP/output/DreamConsole-unsigned.ipa"
-          unzip -t "$RUNNER_TEMP/output/DreamConsole-unsigned.ipa"
-          shasum -a 256 "$RUNNER_TEMP/output/DreamConsole-unsigned.ipa"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/output/DreamConsole-controller-unsigned.ipa"
+          unzip -t "$RUNNER_TEMP/output/DreamConsole-controller-unsigned.ipa"
+          shasum -a 256 "$RUNNER_TEMP/output/DreamConsole-controller-unsigned.ipa"
       - uses: actions/upload-artifact@v4
         with:
-          name: DreamConsole-unsigned-IPA
-          path: ${{ runner.temp }}/output/DreamConsole-unsigned.ipa
+          name: DreamConsole-controller-IPA
+          path: ${{ runner.temp }}/output/DreamConsole-controller-unsigned.ipa
           if-no-files-found: error
           retention-days: 3
