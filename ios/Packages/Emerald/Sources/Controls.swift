@@ -344,8 +344,8 @@ final class Controls: UIView {
       b.center = CGPoint(x: x, y: y)
     }
     let d = min(compact ? 62.0 : 72.0, w * 0.19, size * 0.6)
-    button("A", r - d * 0.56, y - 0.25 * d, d, d)
-    button("B", r - d * 1.57, y + 0.28 * d, d * 0.88, d * 0.88)
+    button("B", r - d * 0.56, y - 0.25 * d, d, d)
+    button("A", r - d * 1.57, y + 0.28 * d, d * 0.88, d * 0.88)
     let row = top + 22
     if w < 308 {
       button("L", l + 22, row + 51, 44, 44)
