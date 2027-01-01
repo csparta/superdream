@@ -1,5 +1,7 @@
 import MetalKit
 import SwiftUI
+import GameController
+import simd
 
 #if EMERALD_PACKAGE
 import CartridgeUI
@@ -35,6 +37,76 @@ private struct GameSurface: UIViewControllerRepresentable {
   func updateUIViewController(_ controller: GameController, context: Context) {}
 }
 #endif
+
+// BEGIN controller input
+// The same cartridge Pad drives every enhanced scene, including native panels.
+// Keep the hardware state separate from touch so release/disconnect cannot
+// leave a key held and one input source cannot release the other's keys.
+private struct PhysicalPadState {
+  private var previous: Int32 = 0
+
+  mutating func reset() { previous = 0 }
+
+  static func axis(_ x: Float, _ y: Float) -> V2 {
+    let v = V2(x, y)
+    let length = simd_length(v)
+    guard length > 0.22 else { return .zero }
+    let strength = min(1, (length - 0.22) / 0.78)
+    return v / length * strength
+  }
+
+  static func direction(_ axis: V2) -> Int32 {
+    guard axis != .zero else { return 0 }
+    return abs(axis.x) >= abs(axis.y)
+      ? (axis.x > 0 ? 16 : 32)
+      : (axis.y > 0 ? 128 : 64)
+  }
+
+  mutating func merge(_ held: Int32, axis: V2, free: Bool, into pad: inout Pad) {
+    pad.keys |= held
+    pad.taps |= held & ~previous
+    previous = held
+    if axis != .zero {
+      if free {
+        pad.stick = axis
+      } else {
+        // Menus and battles use the cartridge's cardinal cursor, not a
+        // separate overlay cursor or diagonal movement.
+        pad.keys |= Self.direction(axis)
+      }
+    }
+  }
+}
+// END controller input
+
+private final class PhysicalGamepad {
+  private weak var controller: GCController?
+  private var state = PhysicalPadState()
+  var connected: Bool { controller != nil }
+
+  func merge(into pad: inout Pad, free: Bool) {
+    let candidates = GCController.controllers()
+    let selected = candidates.first { $0 === controller && $0.extendedGamepad != nil }
+      ?? candidates.first { $0.extendedGamepad != nil }
+    if selected !== controller {
+      controller = selected
+      state.reset()
+    }
+    guard let gamepad = selected?.extendedGamepad else { state.reset(); return }
+    var held: Int32 = 0
+    if gamepad.buttonA.isPressed { held |= 1 }
+    if gamepad.buttonB.isPressed { held |= 2 }
+    if gamepad.buttonOptions?.isPressed == true || gamepad.buttonY.isPressed { held |= 4 }
+    if gamepad.buttonMenu.isPressed { held |= 8 }
+    if gamepad.rightShoulder.isPressed || gamepad.rightTrigger.isPressed { held |= 256 }
+    if gamepad.leftShoulder.isPressed || gamepad.leftTrigger.isPressed { held |= 512 }
+
+    let dpad = PhysicalPadState.axis(gamepad.dpad.xAxis.value, -gamepad.dpad.yAxis.value)
+    let stick = PhysicalPadState.axis(gamepad.leftThumbstick.xAxis.value, -gamepad.leftThumbstick.yAxis.value)
+    state.merge(held, axis: dpad == .zero ? stick : dpad, free: free, into: &pad)
+  }
+}
+
 final class GameController: UIViewController, UIAdaptivePresentationControllerDelegate,
   MTKViewDelegate
 {
@@ -53,6 +125,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     }
   #endif
   private let audio = CartridgeAudio()
+  private let physicalGamepad = PhysicalGamepad()
   let controls = Controls()
   // The 3D field has its own controls. The key set stays for the original
   // picture, other cartridges and the older UI tests, which look for keys.
@@ -817,7 +890,14 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
         previousMap = field?.mapID
       }
       if unclaimedTicks > 0 { game.pad = Pad() }
+      // Snapshot touch input before mixing in physical buttons. After the
+      // emulated tick, restore touch holds but never replay consumed taps.
+      let touchPad = game.pad
+      let free = !game.original && living && stage == .walking && field?.walksFreely == true
+      if unclaimedTicks == 0 { physicalGamepad.merge(into: &game.pad, free: free) }
       game.tick()
+      game.pad = touchPad
+      game.pad.taps = 0
       if game.awaitingPresentation {
         if unclaimedTicks == 0 {
           previousField = nil
@@ -893,6 +973,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     if let emerald { ArcadeStage.approaching(emerald.mapID) }
     let plain = game.original
     pairHUD.update(plain ? nil : game.pair)
+    encounterHUD.controllerNavigation = physicalGamepad.connected
     encounterHUD.update(plain || game.pair.active || game.panels.replacesBattleHUD ? nil : emerald?.encounter)
     let showFieldHUD = !plain && game.field && encounterHUD.isHidden && !game.panels.visible
     locationHUD.update(showFieldHUD && !game.pair.active)
