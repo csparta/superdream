@@ -2,11 +2,13 @@ name: Build controller and speed iPhone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [controller-speed-audio-navigation-fullscreen]
+    branches: [experiment-music-clock]
     paths:
       - '.github/workflows/build-iphone.yml'
       - 'ios/Platform/Core/GameCore.h'
       - 'ios/Platform/Core/GameDriver.h'
+      - 'ios/Platform/Core/MusicClockProbe.h'
+      - 'ios/Tests/MusicClockProbe.c'
       - 'ios/Packages/Emerald/Sources/AudioSync.swift'
       - 'ios/Packages/Emerald/Sources/App.swift'
       - 'ios/Packages/Emerald/Sources/Renderer.swift'
