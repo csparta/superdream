@@ -115,6 +115,7 @@ final class PartyMenu {
   private var stock = [Int32](repeating: 0, count: 8)
   private var target: Request?
   private var ready = false, release = false
+  var controllerReady: Bool { ready && !suspended }
   private var suspended = false
   private var remaining = 0
 

@@ -2,7 +2,7 @@ name: Build controller and speed iPhone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [experimental-normal-music]
+    branches: [experimental-normal-music-party-navigation]
     paths:
       - '.github/workflows/build-iphone.yml'
       - 'ios/Platform/Core/GameCore.h'
@@ -13,6 +13,8 @@ on:
       - 'ios/Tests/MusicClockProbe.c'
       - 'ios/Packages/Emerald/Sources/AudioSync.swift'
       - 'ios/Packages/Emerald/Sources/App.swift'
+      - 'ios/Packages/Emerald/Sources/PartyHUD.swift'
+      - 'ios/Packages/Emerald/Sources/PartyMenu.swift'
       - 'ios/Packages/Emerald/Sources/Renderer.swift'
       - 'ios/Packages/Emerald/Sources/EncounterHUD.swift'
       - 'ios/Packages/Emerald/Sources/PairedBattle.swift'
@@ -146,6 +148,91 @@ jobs:
             pad = Pad()
             native.merge(0, axis: V2(0, 1), free: false, into: &pad)
             precondition(pad.keys == 128)
+            // Party grids traverse the native vertical list without confirming.
+            func partyMove(_ slots: [Int], columns: Int, order: [Int], start: Int,
+                           x: Float, y: Float, expected: Int, speed: Int) {
+              var nav = PhysicalPadState()
+              var cursor = start
+              var lastKey: Int32 = 0
+              let id = PartyControllerGrid.Identity(slots: slots, columns: columns, context: [0])
+              for frame in 0..<18 {
+                var p = Pad()
+                let active = frame < 12
+                nav.merge(active ? 1 : 0, axis: active ? V2(x, y) : .zero, free: false,
+                          grid: PartyControllerGrid(identity: id, cursor: cursor, ready: true),
+                          now: Double(frame / speed) / 60, into: &p)
+                let key = p.keys & 240
+                if key != 0 {
+                  precondition(lastKey == 0, "Party navigation must release between edges")
+                  precondition(key == 64 || key == 128)
+                  let i = order.firstIndex(of: cursor)!
+                  cursor = order[min(order.count - 1, max(0, i + (key == 128 ? 1 : -1)))]
+                  precondition(p.keys & 1 == 0, "A confirmed an intermediate party cursor")
+                }
+                lastKey = key
+              }
+              precondition(cursor == expected, "Unexpected party grid destination")
+              var p = Pad()
+              nav.merge(1, axis: .zero, free: false,
+                        grid: PartyControllerGrid(identity: id, cursor: cursor, ready: true),
+                        now: 0.3, into: &p)
+              precondition(p.taps & 1 == 1)
+            }
+            for speed in [1, 2, 5] {
+              let four = PartyControllerGrid.rosterSlots([0, 1, 2, 3], columns: 2)
+              precondition(four == [0, 1, 2, 3, -1, 7])
+              let order = [0, 1, 2, 3, 7]
+              partyMove(four, columns: 2, order: order, start: 0, x: 0, y: 1, expected: 2, speed: speed)
+              partyMove(four, columns: 2, order: order, start: 0, x: 1, y: 0, expected: 1, speed: speed)
+              partyMove(four, columns: 2, order: order, start: 3, x: -1, y: 0, expected: 2, speed: speed)
+              partyMove(four, columns: 2, order: order, start: 2, x: 0, y: -1, expected: 0, speed: speed)
+              partyMove(four, columns: 2, order: order, start: 3, x: 0, y: 1, expected: 7, speed: speed)
+              partyMove(four, columns: 2, order: order, start: 7, x: 0, y: -1, expected: 3, speed: speed)
+              // The four-action sheet is Summary, Switch / Item, Cancel.
+              partyMove([0, 1, 2, 3], columns: 2, order: [0, 1, 2, 3],
+                        start: 0, x: 0, y: 1, expected: 2, speed: speed)
+              partyMove([0, 1, 2, 3], columns: 2, order: [0, 1, 2, 3],
+                        start: 2, x: 1, y: 0, expected: 3, speed: speed)
+              for n in 1...6 {
+                for columns in [1, 2] {
+                  let roster = PartyControllerGrid.rosterSlots(Array(0..<n), columns: columns)
+                  let ordered = Array(0..<n) + [7]
+                  partyMove(roster, columns: columns, order: ordered, start: n - 1,
+                            x: 0, y: 1, expected: 7, speed: speed)
+                  partyMove(roster, columns: columns, order: ordered, start: 7,
+                            x: 0, y: -1, expected: n - 1, speed: speed)
+                }
+              }
+              for n in 2...8 {
+                let slots = Array(0..<n)
+                partyMove(slots, columns: 2, order: slots, start: 0,
+                          x: 1, y: 0, expected: 1, speed: speed)
+                if n > 2 {
+                  partyMove(slots, columns: 2, order: slots, start: 0,
+                            x: 0, y: 1, expected: 2, speed: speed)
+                }
+              }
+            }
+            precondition(PartyControllerGrid.rosterColumns(4, width: 300) == 2)
+            precondition(PartyControllerGrid.rosterColumns(3, width: 300) == 1)
+            precondition(PartyControllerGrid.rosterColumns(3, width: 600) == 2)
+            precondition(PartyControllerGrid.actionColumns(4, width: 300, question: false) == 2)
+            precondition(PartyControllerGrid.actionColumns(4, width: 200, question: false) == 1)
+            precondition(PartyControllerGrid.actionColumns(2, width: 200, question: true) == 2)
+            let mixed = PartyControllerGrid.rosterSlots([0, 1, 2, 4, 3, 5], columns: 2)
+            precondition(mixed == [0, 1, 2, 4, 3, 5, -1, 7])
+            // Cancel an in-flight route immediately on B, never leak it to the next menu.
+            var pending = PhysicalPadState()
+            var p = Pad()
+            let gridID = PartyControllerGrid.Identity(slots: [0, 1, 2, 3], columns: 2, context: [1])
+            pending.merge(0, axis: V2(0, 1), free: false,
+                          grid: PartyControllerGrid(identity: gridID, cursor: 0, ready: false), into: &p)
+            precondition(p.keys == 0)
+            p = Pad()
+            pending.merge(2, axis: V2(0, 1), free: false,
+                          grid: PartyControllerGrid(identity: gridID, cursor: 0, ready: true), into: &p)
+            precondition(p.keys == 2)
+            print("Party roster and action grid tests passed")
             print("Controller state and horizontal battle navigation tests passed")
           }
           test()

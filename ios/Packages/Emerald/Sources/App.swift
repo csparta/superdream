@@ -52,6 +52,55 @@ private struct BattleControllerRow {
   let count: Int
 }
 
+// Party cards and action buttons use the same geometry for layout and input.
+// The ROM still owns the actual cursor and all game actions.
+struct PartyControllerGrid {
+  struct Identity: Equatable {
+    let slots: [Int] // row-major; -1 denotes an empty cell, 7 is roster Cancel
+    let columns: Int
+    let context: [Int]
+  }
+  let identity: Identity
+  let cursor: Int
+  let ready: Bool
+
+  static func rosterColumns(_ count: Int, width: Double) -> Int {
+    count > 3 || (width > 490 && count > 1) ? 2 : 1
+  }
+  static func actionColumns(_ count: Int, width: Double, question: Bool) -> Int {
+    question || (count > 3 && min(480, width) >= 286) ? 2 : 1
+  }
+  static func rosterSlots(_ positions: [Int], columns: Int) -> [Int] {
+    let rows = (positions.count + columns - 1) / columns
+    var slots = Array(repeating: -1, count: (rows + 1) * columns)
+    for (index, position) in positions.enumerated() { slots[position] = index }
+    slots[slots.count - 1] = 7
+    return slots
+  }
+
+  func neighbor(_ direction: Int32) -> Int? {
+    let slots = identity.slots, columns = identity.columns
+    guard cursor >= 0, let index = slots.firstIndex(of: cursor) else { return nil }
+    let row = index / columns, column = index % columns
+    if direction == 16 || direction == 32 {
+      let x = column + (direction == 16 ? 1 : -1)
+      guard (0..<columns).contains(x) else { return nil }
+      let i = row * columns + x
+      return slots.indices.contains(i) && slots[i] >= 0 ? slots[i] : nil
+    }
+    guard direction == 64 || direction == 128 else { return nil }
+    let y = row + (direction == 128 ? 1 : -1)
+    guard y >= 0, y * columns < slots.count else { return nil }
+    // On an incomplete row, use its closest populated cell, not a gap.
+    let candidates = (0..<columns).filter {
+      let i = y * columns + $0
+      return slots.indices.contains(i) && slots[i] >= 0
+    }
+    guard let x = candidates.min(by: { abs($0 - column) < abs($1 - column) }) else { return nil }
+    return slots[y * columns + x]
+  }
+}
+
 // Navigate the visible horizontal row, but let the ROM own the cursor.
 // Bridge its two-column layout with individual key edges, reading the
 // live cursor after each edge. Never confirm an intermediate selection.
@@ -64,6 +113,12 @@ private struct PhysicalPadState {
   private var remaining = 0
   private var repeatAt = 0.0
   private var blockedButtons: Int32 = 0
+  private var gridIdentity: PartyControllerGrid.Identity?
+  private var gridTarget: Int?
+  private var gridRelease = false
+  private var gridBudget = 0
+  private var gridRepeatAt = 0.0
+  private var gridDeadline = 0.0
 
   mutating func reset() { self = PhysicalPadState() }
 
@@ -112,6 +167,45 @@ private struct PhysicalPadState {
     return goal > row.cursor ? 16 : 32
   }
 
+  private mutating func clearGridRoute() {
+    gridTarget = nil
+    gridRelease = false
+    gridBudget = 0
+  }
+
+  private mutating func gridDirection(_ direction: Int32, grid: PartyControllerGrid,
+                                      now: Double, cancel: Bool) -> Int32 {
+    if gridIdentity != grid.identity {
+      clearGridRoute()
+      gridIdentity = grid.identity
+      gridRepeatAt = now + 0.32
+    }
+    if cancel { clearGridRoute(); return 0 }
+    if gridTarget == grid.cursor { gridTarget = nil }
+    if direction != 0 && direction != previousDirection {
+      gridTarget = grid.neighbor(direction)
+      gridBudget = 32
+      gridDeadline = now + 0.9
+      gridRepeatAt = now + 0.32
+    } else if direction != 0 && gridTarget == nil && now >= gridRepeatAt {
+      gridTarget = grid.neighbor(direction)
+      gridBudget = 32
+      gridDeadline = now + 0.9
+      gridRepeatAt = now + 0.12
+    }
+    if gridRelease { gridRelease = false; return 0 }
+    guard let goal = gridTarget, goal != grid.cursor, gridBudget > 0, now <= gridDeadline else {
+      clearGridRoute()
+      return 0
+    }
+    guard grid.ready else { return 0 }
+    gridBudget -= 1
+    gridRelease = true
+    // Use the same vertical native cursor traversal as PartyMenu touch.
+    // Re-read the cursor on each edge; never send an A press during traversal.
+    return goal < grid.cursor ? 64 : 128
+  }
+
   static func axis(_ x: Float, _ y: Float) -> V2 {
     let v = V2(x, y)
     let length = simd_length(v)
@@ -128,12 +222,22 @@ private struct PhysicalPadState {
   }
 
   mutating func merge(_ held: Int32, axis: V2, free: Bool,
-                      row: BattleControllerRow? = nil, now: Double = 0, into pad: inout Pad) {
+                      row: BattleControllerRow? = nil, grid: PartyControllerGrid? = nil,
+                      now: Double = 0, into pad: inout Pad) {
     let direction = Self.direction(axis)
     defer { previousDirection = direction }
     var buttons = held
     blockedButtons &= held
-    if let row, !free {
+    if let grid, !free {
+      clearRoute()
+      rowIdentity = nil
+      let touch = pad.keys != 0 || pad.taps != 0 || pad.stick != .zero
+      let pulse = gridDirection(direction, grid: grid, now: now, cancel: held & 2 != 0 || touch)
+      if gridTarget != nil || pulse != 0 { blockedButtons |= held & 5 }
+      pad.keys |= pulse
+    } else if let row, !free {
+      clearGridRoute()
+      gridIdentity = nil
       let pulse = rowDirection(direction, row: row, now: now, cancel: held & 2 != 0)
       if target != nil || pulse != 0 {
         // A and Select cannot act on a temporary intermediate cursor.
@@ -143,6 +247,8 @@ private struct PhysicalPadState {
     } else {
       clearRoute()
       rowIdentity = nil
+      clearGridRoute()
+      gridIdentity = nil
       if free { pad.stick = axis == .zero ? pad.stick : axis }
       else { pad.keys |= direction }
     }
@@ -203,7 +309,8 @@ private final class PhysicalGamepad {
     return held && !speedHeld
   }
 
-  func merge(into pad: inout Pad, free: Bool, row: BattleControllerRow?, now: Double) {
+  func merge(into pad: inout Pad, free: Bool, row: BattleControllerRow?,
+             grid: PartyControllerGrid?, now: Double) {
     let candidates = GCController.controllers()
     let selected = candidates.first { $0 === controller && $0.extendedGamepad != nil }
       ?? candidates.first { $0.extendedGamepad != nil }
@@ -222,7 +329,7 @@ private final class PhysicalGamepad {
 
     let dpad = PhysicalPadState.axis(gamepad.dpad.xAxis.value, -gamepad.dpad.yAxis.value)
     let stick = PhysicalPadState.axis(gamepad.leftThumbstick.xAxis.value, -gamepad.leftThumbstick.yAxis.value)
-    state.merge(held, axis: dpad == .zero ? stick : dpad, free: free, row: row, now: now, into: &pad)
+    state.merge(held, axis: dpad == .zero ? stick : dpad, free: free, row: row, grid: grid, now: now, into: &pad)
   }
 }
 
@@ -1139,6 +1246,16 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     return BattleControllerRow(identity: .single(e.mode, count), cursor: Int(e.cursor), count: count)
   }
 
+  private func controllerPartyGrid(_ game: Session) -> PartyControllerGrid? {
+    guard !game.original, !game.pair.active, !game.panels.visible,
+      game.dialogue.page == nil, game.dialogue.summary.page == nil,
+      game.dialogue.tactics.page == nil, game.dialogue.storage.page == nil,
+      game.dialogue.market.page == nil, game.dialogue.book.state == nil,
+      game.dialogue.trainerCard.page == nil
+    else { return nil }
+    return partyHUD.controllerGrid(game.dialogue.party)
+  }
+
   @objc func tick(_ sender: CADisplayLink) {
     guard let game, screen.bounds.width > 0 else { return }
     last = sender.timestamp
@@ -1190,7 +1307,8 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       let free = !game.original && living && stage == .walking && field?.walksFreely == true
       if unclaimedTicks == 0 {
         physicalGamepad.merge(into: &game.pad, free: free,
-                              row: controllerBattleRow(game, field: field), now: sender.timestamp)
+                              row: controllerBattleRow(game, field: field),
+                              grid: controllerPartyGrid(game), now: sender.timestamp)
       }
       game.tick()
       game.pad = touchPad

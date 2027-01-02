@@ -433,7 +433,7 @@ private struct PartySheet {
 
   init(_ space: CGRect, commands: Int, question: Bool, lines: Int, hasSubject: Bool) {
     let width = min(480, space.width)
-    let columns = question || (commands > 3 && width >= 286) ? 2 : 1
+    let columns = PartyControllerGrid.actionColumns(commands, width: Double(width), question: question)
     let count = (commands + columns - 1) / columns
     let head: CGFloat = hasSubject ? (space.height < 330 ? 72 : 90) : lines > 0 ? 40 : 0
     let copy: CGFloat = lines > 0 ? CGFloat(lines) * 24 + 28 : commands > 0 && !question ? 48 : 88
@@ -545,6 +545,30 @@ final class PartyHUD: UIView {
     menu?.select(i)
   }
 
+  func controllerGrid(_ menu: PartyMenu) -> PartyControllerGrid? {
+    guard space.width > 0, let page = menu.page, !page.departing,
+      !page.swapping, !page.preview, !page.transferring, page.pocket == nil
+    else { return nil }
+    let slots: [Int], columns: Int, context: [Int]
+    if page.interactiveRoster {
+      let n = page.members.count
+      guard n > 0 else { return nil }
+      columns = PartyControllerGrid.rosterColumns(n, width: Double(space.width))
+      slots = PartyControllerGrid.rosterSlots(page.members.indices.map { page.cardSlot($0) }, columns: columns)
+      context = [0, Int(page.mode.rawValue), page.switching ? 1 : 0, page.switching ? page.selected : -1]
+    } else if page.mode == .browse && !page.actions.isEmpty || page.mode == .choosingMove || page.mode == .question {
+      let question = page.mode == .question
+      let n = question ? 2 : page.actions.count
+      guard n > 0 else { return nil }
+      columns = PartyControllerGrid.actionColumns(n, width: Double(space.width), question: question)
+      slots = Array(0..<n)
+      context = [1, Int(page.mode.rawValue), page.selected] + page.actions.map { Int($0) }
+    } else { return nil }
+    guard slots.contains(page.cursor), page.cursor >= 0 else { return nil }
+    return PartyControllerGrid(identity: .init(slots: slots, columns: columns, context: context),
+                               cursor: page.cursor, ready: menu.controllerReady)
+  }
+
   func arrange(_ layout: Layout, available: CGRect) {
     frame = layout.mode == .field ? available : layout.screen
     space = available.offsetBy(dx: -frame.minX, dy: -frame.minY).insetBy(dx: 11, dy: 5)
@@ -563,7 +587,7 @@ final class PartyHUD: UIView {
     if page.modal { layoutSheet(page) }
     let n = page.members.count
     if n == 0 { return }
-    let columns = n > 3 || (space.width > 490 && n > 1) ? 2 : 1
+    let columns = PartyControllerGrid.rosterColumns(n, width: Double(space.width))
     let rows = (n + columns - 1) / columns
     let top: CGFloat = space.height < 300 ? 31 : 45
     let w = min(440, space.width / CGFloat(columns))
