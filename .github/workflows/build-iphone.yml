@@ -191,6 +191,12 @@ jobs:
           Path(os.environ["RUNNER_TEMP"], "ClassicFullscreenTests.swift").write_text("import CoreGraphics\n" + block + tests)
           PY
           xcrun swift "$RUNNER_TEMP/ClassicFullscreenTests.swift"
+      - name: Test experimental music clock probe
+        run: |
+          set -euo pipefail
+          xcrun --sdk macosx clang -std=c11 -O2 -Wall -Wextra -Werror \
+            -I ios/Platform/Core ios/Tests/MusicClockProbe.c -lm -o "$RUNNER_TEMP/MusicClockProbe"
+          "$RUNNER_TEMP/MusicClockProbe"
       - name: Test every speed multiplier
         run: |
           set -euo pipefail

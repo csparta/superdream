@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include "MusicClockProbe.h"
 
 // One core, one owner on the display thread.
 void gameAudio(float *left,float *right,uint32_t frames);
@@ -12,6 +13,8 @@ static inline double gameAudioSampleRate(double speed) {
     return 48000.0 / ((speed >= 1.0 && speed <= 5.0) ? speed : 1.0);
 }
 void gameSetAudioSpeed(double speed);
+// Experimental read-only diagnostic; never changes game audio or saves.
+bool gameMusicClockProbe(MusicClockReport *out);
 void gameClose(void);
 int gameWidth(void);
 int gameHeight(void);

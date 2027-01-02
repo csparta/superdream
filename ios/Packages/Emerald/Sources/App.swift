@@ -272,6 +272,11 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       }
     }
     var speedMenu = speedActions
+    if game?.profile is EmeraldProfile {
+      speedMenu.append(UIAction(title: "Music clock diagnostic", image: UIImage(systemName: "waveform")) { [weak self] _ in
+        self?.showMusicProbe()
+      })
+    }
     if classicEligible && classicTouchControls {
       speedMenu.append(UIAction(title: "Hide touch controls", image: UIImage(systemName: "gamecontroller")) { [weak self] _ in
         self?.setClassicTouchControls(false)
@@ -285,7 +290,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       })
     }
     classicActions.append(UIMenu(title: "Speed · " + speedTitle(speed),
-                                 image: UIImage(systemName: "speedometer"), children: speedActions))
+                                 image: UIImage(systemName: "speedometer"), children: speedMenu))
     classicActions.append(UIAction(title: "Show touch controls", image: UIImage(systemName: "gamecontroller")) { [weak self] _ in
       self?.setClassicTouchControls(true)
     })
@@ -294,6 +299,20 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     })
     classicMenu.menu = UIMenu(children: classicActions)
     classicMenu.accessibilityValue = speedTitle(speed)
+  }
+  private func showMusicProbe() {
+    guard game?.profile is EmeraldProfile, presentedViewController == nil else { return }
+    var report = MusicClockReport()
+    let ok = gameMusicClockProbe(&report)
+    let message: String
+    if ok {
+      message = "Players: \(report.players)\nBGM candidates: \(report.backgroundCandidates)\nActive candidates: \(report.activeCandidates)\nTempo scale: \(report.tempoScale)\nTempo ticks: \(report.tempoTicks)\nSequence clock: \(report.sequenceClock)\n\nRead-only diagnostic. Music remains unchanged."
+    } else {
+      message = "No supported player layout detected. Try while background music is playing. Music remains unchanged."
+    }
+    let alert = UIAlertController(title: "Music clock diagnostic", message: message, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "Done", style: .default))
+    present(alert, animated: true)
   }
   private func selectSpeed(_ value: Double) {
     guard Self.speeds.contains(value), value != speed else { return }

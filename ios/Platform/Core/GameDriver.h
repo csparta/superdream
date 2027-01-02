@@ -10,6 +10,17 @@ static struct mCore *core;
 #include <stdatomic.h>
 #include "GameReadImpl.h"
 
+static uint32_t musicProbeWord(void *context, uint32_t address) {
+    (void)context;
+    return core->busRead32(core, address);
+}
+bool gameMusicClockProbe(MusicClockReport *out) {
+    if (!out) return false;
+    *out = (MusicClockReport){0};
+    if (!core || core->platform(core) != mPLATFORM_GBA || !core->busRead32) return false;
+    return musicClockInspect(musicProbeWord, NULL, out);
+}
+
 // Single producer on the emulation thread, single consumer in AVAudioEngine.
 // Indices wrap as unsigned counters. Reset only with the engine stopped.
 enum { Capacity = 8192 };
