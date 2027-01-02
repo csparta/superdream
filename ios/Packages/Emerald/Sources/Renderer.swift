@@ -699,6 +699,7 @@ final class Renderer {
   var originalRect = CGRect(x: 0, y: 0, width: 1, height: 1)
   /// The hardware and the black round the camera hide everything but the original picture.
   var framed = false
+  var cleanClassic = false  // Controller-only landscape, no simulated shell or blurred surround
   var focusFraction = V2(repeating: 1)
   /// Frosted glass beyond the focus, for controls that need a quiet ground.
   var glass = true
@@ -2494,7 +2495,7 @@ final class Renderer {
     if raw != nil, !game.playingOpening { transform.prepare(game, nil, pieces) }
     // During the push through the LCD a second, scaled copy of the raw
     // framebuffer would appear in the gap between the lens and the case.
-    let bare = menu || raw != nil && (framed || transform.seat != nil)
+    let bare = menu || raw != nil && (cleanClassic || framed || transform.seat != nil)
     if !bare && (raw != nil || interior || glass && (fx < 1 || fy < 1)) {
       if let finished {
         let mip = cb.makeBlitCommandEncoder()!
@@ -2544,7 +2545,7 @@ final class Renderer {
       let ih = Double(image.height)
       e.setRenderPipelineState(classic)
       let available = originalRect.applying(CGAffineTransform(scaleX: w, y: h))
-      let s = min(available.width / iw, available.height / ih) * 0.96
+      let s = min(available.width / iw, available.height / ih) * (cleanClassic ? 1 : 0.96)
       e.setViewport(
         MTLViewport(
           originX: available.midX - iw * s * 0.5, originY: available.midY - ih * s * 0.5,

@@ -154,6 +154,40 @@ private struct PhysicalPadState {
 }
 // END controller input
 
+// BEGIN clean classic layout
+// Fit the complete cartridge image in the safe display, without stretching
+// or cropping. Prefer putting the one remaining menu in the letterbox.
+enum ClassicFullscreen {
+  static func eligible(classic: Bool, controller: Bool, native: Bool,
+                       transitioning: Bool, divided: Bool, bounds: CGRect) -> Bool {
+    classic && controller && native && !transitioning && !divided && bounds.width > bounds.height
+  }
+
+  static func picture(in room: CGRect, width: CGFloat, height: CGFloat) -> CGRect {
+    guard width > 0, height > 0, room.width > 0, room.height > 0 else { return .zero }
+    let scale = min(room.width / width, room.height / height)
+    return CGRect(x: room.midX - width * scale / 2, y: room.midY - height * scale / 2,
+                  width: width * scale, height: height * scale)
+  }
+
+  static func menu(in room: CGRect, picture: CGRect) -> CGRect {
+    let size: CGFloat = 44, gap: CGFloat = 6
+    let y = room.minY + gap
+    // Put it outside the image whenever the aspect ratios leave room.
+    if picture.minX - room.minX >= size + 2 * gap || picture.minY - room.minY >= size + 2 * gap {
+      return CGRect(x: room.minX + gap, y: y, width: size, height: size)
+    }
+    if room.maxX - picture.maxX >= size + 2 * gap {
+      return CGRect(x: room.maxX - size - gap, y: y, width: size, height: size)
+    }
+    if room.maxY - picture.maxY >= size + 2 * gap {
+      return CGRect(x: room.minX + gap, y: room.maxY - size - gap, width: size, height: size)
+    }
+    return CGRect(x: room.minX + gap, y: y, width: size, height: size)
+  }
+}
+// END clean classic layout
+
 private final class PhysicalGamepad {
   private weak var controller: GCController?
   private var state = PhysicalPadState()
@@ -214,17 +248,52 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
   private static let speeds: [Double] = [1, 1.5, 2, 2.5, 3, 3.5, 4, 5]
   private var speed = 1.0
   private let speedButton = UIButton(type: .system)
+  private let classicMenu = UIButton(type: .system)
+  private var classicEligible = false
+  private var classicTouchControls = false
+  private var cleanClassic: Bool { classicEligible && !classicTouchControls }
+
+  private func setClassicTouchControls(_ show: Bool) {
+    classicTouchControls = show
+    letGo()
+    configureSpeed()
+    view.setNeedsLayout()
+    view.layoutIfNeeded()
+  }
 
   private func speedTitle(_ value: Double) -> String { String(format: "%g×", value) }
   private func configureSpeed() {
     speedButton.configuration?.title = speedTitle(speed)
     speedButton.accessibilityLabel = "Game speed"
     speedButton.accessibilityValue = speedTitle(speed)
-    speedButton.menu = UIMenu(title: "Game speed (X to cycle)", children: Self.speeds.map { value in
+    let speedActions: [UIMenuElement] = Self.speeds.map { value in
       UIAction(title: speedTitle(value), state: value == speed ? .on : .off) { [weak self] _ in
         self?.selectSpeed(value)
       }
+    }
+    var speedMenu = speedActions
+    if classicEligible && classicTouchControls {
+      speedMenu.append(UIAction(title: "Hide touch controls", image: UIImage(systemName: "gamecontroller")) { [weak self] _ in
+        self?.setClassicTouchControls(false)
+      })
+    }
+    speedButton.menu = UIMenu(title: "Game speed (X to cycle)", children: speedMenu)
+    var classicActions = [UIMenuElement]()
+    if game?.profile != nil && game?.original == true {
+      classicActions.append(UIAction(title: "Enhanced 3D view", image: UIImage(systemName: "cube")) { [weak self] _ in
+        self?.flip()
+      })
+    }
+    classicActions.append(UIMenu(title: "Speed · " + speedTitle(speed),
+                                 image: UIImage(systemName: "speedometer"), children: speedActions))
+    classicActions.append(UIAction(title: "Show touch controls", image: UIImage(systemName: "gamecontroller")) { [weak self] _ in
+      self?.setClassicTouchControls(true)
     })
+    classicActions.append(UIAction(title: "Game library", image: UIImage(systemName: "books.vertical")) { [weak self] _ in
+      self?.showLibrary()
+    })
+    classicMenu.menu = UIMenu(children: classicActions)
+    classicMenu.accessibilityValue = speedTitle(speed)
   }
   private func selectSpeed(_ value: Double) {
     guard Self.speeds.contains(value), value != speed else { return }
@@ -452,6 +521,16 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     speedButton.layer.zPosition = 100
     configureSpeed()
     view.addSubview(speedButton)
+    classicMenu.configuration = .filled()
+    classicMenu.configuration?.cornerStyle = .capsule
+    classicMenu.configuration?.image = UIImage(systemName: "ellipsis")
+    classicMenu.configuration?.baseBackgroundColor = UIColor.black.withAlphaComponent(0.64)
+    classicMenu.configuration?.baseForegroundColor = .white
+    classicMenu.showsMenuAsPrimaryAction = true
+    classicMenu.accessibilityLabel = "Game controls"
+    classicMenu.layer.zPosition = 100
+    classicMenu.isHidden = true
+    view.addSubview(classicMenu)
     encounterHUD.plated = native
     pairHUD.plated = native
     encounterHUD.revert = { [weak self] in self?.flip() }
@@ -640,6 +719,8 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       return renderer.ready(session)
     }
     game = session
+    classicEligible = false
+    classicTouchControls = false
     speed = 1
     configureSpeed()
     unclaimedTicks = 0
@@ -758,9 +839,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
   private func arrive(_ view: UIView) {
     if !view.isHidden { late.removeValue(forKey: ObjectIdentifier(view))?() }
   }
-  override func viewDidLayoutSubviews() {
-    super.viewDidLayoutSubviews()
-    guard let game else { return }
+  private func classicHinge() -> CGRect? {
     var hinge: CGRect?
     if #available(iOS 27.1, *) { hinge = view.reservedRegions(kind: .division).first?.frame }
     #if DEBUG
@@ -772,6 +851,33 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
         hinge = CGRect(x: 0, y: view.bounds.midY - 8, width: view.bounds.width, height: 16)
       }
     #endif
+    return hinge
+  }
+
+  private func classicFullscreenEligible(_ game: Session, hinge: CGRect?) -> Bool {
+    ClassicFullscreen.eligible(classic: game.usesClassicVideo, controller: physicalGamepad.connected,
+                               native: native, transitioning: renderer?.transform.active == true,
+                               divided: hinge != nil, bounds: view.bounds)
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    guard let game else { return }
+    let hinge = classicHinge()
+    let eligible = classicFullscreenEligible(game, hinge: hinge)
+    if eligible != classicEligible {
+      classicEligible = eligible
+      configureSpeed()
+    }
+    let clean = cleanClassic
+    classicMenu.isHidden = !clean
+    speedButton.isHidden = clean
+    if clean {
+      controls.isHidden = true
+      controls.isUserInteractionEnabled = false
+    }
+    renderer?.cleanClassic = clean
+    screen.clearColor = clean ? MTLClearColorMake(0, 0, 0, 1) : MTLClearColorMake(0.003, 0.009, 0.012, 1)
     // The 3D camera, HUD and touch targets share the entire inner display.
     // Only the physical Classic case has a seam between its two halves.
     let division = game.original || game.playingOpening ? hinge : nil
@@ -835,16 +941,19 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     let upright =
       controls.deckAvailable && game.profile == nil
       ? DeckPlan(view.bounds, safe: safe, division: still ? hinge : nil) : nil
-    let plan = still || !game.field ? upright : nil
-    if let upright, plan != nil || wide { available = upright.framed }
+    let plan = !clean && (still || !game.field) ? upright : nil
+    if !clean, let upright, plan != nil || wide { available = upright.framed }
+    if clean { available = view.bounds.inset(by: safe) }
     let sizeOnGlass = min(available.width / 240, available.height / 160) * 0.96
-    let picture = CGRect(
-      x: available.midX - 120 * sizeOnGlass, y: available.midY - 80 * sizeOnGlass,
-      width: 240 * sizeOnGlass, height: 160 * sizeOnGlass)
+    let picture = clean
+      ? ClassicFullscreen.picture(in: available, width: CGFloat(gameWidth()), height: CGFloat(gameHeight()))
+      : CGRect(x: available.midX - 120 * sizeOnGlass, y: available.midY - 80 * sizeOnGlass,
+               width: 240 * sizeOnGlass, height: 160 * sizeOnGlass)
+    if clean { classicMenu.frame = ClassicFullscreen.menu(in: available, picture: picture) }
     openingHUD.arrange(sheet, available: pageArea, picture: picture)
     renderer?.originalRect = available.applying(
       CGAffineTransform(scaleX: 1 / view.bounds.width, y: 1 / view.bounds.height))
-    renderer?.glass = !living  // Needs a quiet ground only under the keys
+    renderer?.glass = !living && !clean  // Needs a quiet ground only under the keys
     renderer?.focusFraction = living && scene.mode == .portrait ? V2(1, 1.14) : V2(
       Float(layout.screen.width / view.bounds.width),
       Float(layout.screen.height / view.bounds.height))
@@ -1101,6 +1210,10 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
   }
   private var wasOpening = false
   private func refreshHUD(_ game: Session) {
+    if classicEligible != classicFullscreenEligible(game, hinge: classicHinge()) {
+      view.setNeedsLayout()
+      view.layoutIfNeeded()
+    }
     if wasOpening != game.playingOpening {
       wasOpening = game.playingOpening
       view.setNeedsLayout()
@@ -1178,6 +1291,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       touch.update(touchFieldRead(&around) ? around : nil, stage: stage)
     }
     view.bringSubviewToFront(speedButton)
+    if cleanClassic { view.bringSubviewToFront(classicMenu) }
     #if DEBUG
       if case .town(let p, _) = game.presentation {
         controls.stick.accessibilityValue =
@@ -1192,6 +1306,14 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
   // screen that stays brings the keys back, and they arrive as it settles.
   private func revealKeys(_ wanted: Bool) {
     if game?.original == true { ArcadeSeat.cancel() }
+    if cleanClassic {
+      controls.isHidden = true
+      controls.isUserInteractionEnabled = false
+      touch.isHidden = true
+      onward.isHidden = true
+      openBag.isHidden = true
+      return
+    }
     if let left = ArcadeSeat.keys() {
       // A machine of the Game Corner stands up out of the picture, under the keys.
       controls.isHidden = false

@@ -2,13 +2,14 @@ name: Build controller and speed iPhone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [controller-speed-audio-navigation]
+    branches: [controller-speed-audio-navigation-fullscreen]
     paths:
       - '.github/workflows/build-iphone.yml'
       - 'ios/Platform/Core/GameCore.h'
       - 'ios/Platform/Core/GameDriver.h'
       - 'ios/Packages/Emerald/Sources/AudioSync.swift'
       - 'ios/Packages/Emerald/Sources/App.swift'
+      - 'ios/Packages/Emerald/Sources/Renderer.swift'
       - 'ios/Packages/Emerald/Sources/EncounterHUD.swift'
       - 'ios/Packages/Emerald/Sources/PairedBattle.swift'
       - 'ios/Tests/FastForwardAudioProbe.c'
@@ -148,6 +149,48 @@ jobs:
           Path(os.environ["RUNNER_TEMP"], "ControllerTests.swift").write_text(shim + block + tests)
           PY
           xcrun swift "$RUNNER_TEMP/ControllerTests.swift"
+      - name: Test clean classic fullscreen geometry
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          source = Path("ios/Packages/Emerald/Sources/App.swift").read_text()
+          block = source.split("// BEGIN clean classic layout", 1)[1].split("// END clean classic layout", 1)[0]
+          tests = """
+          let landscape = CGRect(x: 0, y: 0, width: 820, height: 380)
+          precondition(ClassicFullscreen.eligible(classic: true, controller: true, native: true,
+              transitioning: false, divided: false, bounds: landscape))
+          precondition(!ClassicFullscreen.eligible(classic: true, controller: false, native: true,
+              transitioning: false, divided: false, bounds: landscape))
+          precondition(!ClassicFullscreen.eligible(classic: false, controller: true, native: true,
+              transitioning: false, divided: false, bounds: landscape))
+          precondition(!ClassicFullscreen.eligible(classic: true, controller: true, native: true,
+              transitioning: true, divided: false, bounds: landscape))
+          precondition(!ClassicFullscreen.eligible(classic: true, controller: true, native: true,
+              transitioning: false, divided: true, bounds: landscape))
+          precondition(!ClassicFullscreen.eligible(classic: true, controller: true, native: true,
+              transitioning: false, divided: false, bounds: CGRect(x: 0, y: 0, width: 380, height: 820)))
+          for room in [landscape, CGRect(x: 62, y: 0, width: 760, height: 390),
+                       CGRect(x: 0, y: 0, width: 1200, height: 900),
+                       CGRect(x: 0, y: 0, width: 600, height: 400)] {
+            let picture = ClassicFullscreen.picture(in: room, width: 240, height: 160)
+            precondition(abs(picture.width / picture.height - 1.5) < 0.0001)
+            precondition(abs(picture.midX - room.midX) < 0.0001)
+            precondition(abs(picture.midY - room.midY) < 0.0001)
+            precondition(abs(picture.width - room.width) < 0.0001 ||
+                         abs(picture.height - room.height) < 0.0001)
+            let menu = ClassicFullscreen.menu(in: room, picture: picture)
+            precondition(room.contains(menu))
+            if picture.minX - room.minX >= 56 || picture.minY - room.minY >= 56 {
+              precondition(!picture.intersects(menu))
+            }
+          }
+          print("Classic fullscreen fit and controls tests passed")
+          """
+          Path(os.environ["RUNNER_TEMP"], "ClassicFullscreenTests.swift").write_text("import CoreGraphics\n" + block + tests)
+          PY
+          xcrun swift "$RUNNER_TEMP/ClassicFullscreenTests.swift"
       - name: Test every speed multiplier
         run: |
           set -euo pipefail
