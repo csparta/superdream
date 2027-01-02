@@ -20,6 +20,16 @@ void gameClearAudio(void){
     produced=consumed=0;
     primed=false;
 }
+void gameSetAudioSpeed(double speed) {
+    // The caller stops the consumer before changing the resampling factor.
+    gameClearAudio();
+    if (!core) return;
+    for (int i = 0; i < 2; i++) {
+        blip_t *channel = core->getAudioChannel(core, i);
+        blip_set_rates(channel, core->frequency(core), gameAudioSampleRate(speed));
+        blip_clear(channel);
+    }
+}
 void gameAudio(float *left,float *right,uint32_t frames){
     unsigned read=atomic_load_explicit(&consumed,memory_order_relaxed);
     unsigned available=atomic_load_explicit(&produced,memory_order_acquire)-read;
@@ -99,9 +109,8 @@ int gameBoot(const char *rom,const char *save){
     memset(video,0,sizeof(video));
     core->setVideoBuffer(core,video,width);
     core->reset(core);
-    gameClearAudio();
     core->setAudioBufferSize(core,4096);
-    for(int i=0;i<2;i++)blip_set_rates(core->getAudioChannel(core,i),core->frequency(core),48000);
+    gameSetAudioSpeed(1.0);
     // GB selects its model during reset, which can turn off the SGB border.
     core->desiredVideoDimensions(core,&width,&height);
     core->setVideoBuffer(core,video,width);

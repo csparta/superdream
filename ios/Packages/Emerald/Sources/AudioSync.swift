@@ -40,7 +40,8 @@ final class AudioSync {
     // Leave a tick of headroom for the next refresh. Retain fractional
     // phase, never a backlog of stale inputs to run again on that refresh.
     let elapsed = (timestamp - previous) * rate * speed
-    // Extra ticks are only allowed while the real-time audio engine is stopped.
+    // Accelerated ticks produce proportionally fewer PCM frames, keeping
+    // the real-time audio queue bounded at the hardware sample rate.
     let limit = speed == 1 ? Self.maxTicks : 12
     if elapsed >= Double(limit) { return limit }
     credit += elapsed

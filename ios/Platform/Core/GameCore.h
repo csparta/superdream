@@ -6,6 +6,12 @@
 // One core, one owner on the display thread.
 void gameAudio(float *left,float *right,uint32_t frames);
 void gameClearAudio(void);
+// Switch only on the emulation thread while the audio consumer is stopped.
+// The hardware still plays at 48 kHz: duration and pitch follow game speed.
+static inline double gameAudioSampleRate(double speed) {
+    return 48000.0 / ((speed >= 1.0 && speed <= 5.0) ? speed : 1.0);
+}
+void gameSetAudioSpeed(double speed);
 void gameClose(void);
 int gameWidth(void);
 int gameHeight(void);

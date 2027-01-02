@@ -153,12 +153,14 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
   }
   private func selectSpeed(_ value: Double) {
     guard Self.speeds.contains(value), value != speed else { return }
-    // Audio is intentionally muted above 1×: the PCM queue is a real-time
-    // consumer and would otherwise drop samples or play distorted sound.
+    // Stop the consumer before resetting its queue and the core's resampler.
+    // Each accelerated tick then produces fewer PCM frames, so playback
+    // remains continuous at the hardware's fixed 48 kHz output rate.
     audio.pause()
     speed = value
+    gameSetAudioSpeed(speed)
     configureSpeed()
-    if speed == 1, game != nil { audio.start() }
+    if game != nil { audio.start() }
   }
   let controls = Controls()
   // The 3D field has its own controls. The key set stays for the original
@@ -843,7 +845,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     let modal = presentedViewController ?? parent?.presentedViewController
     let hidden = modal != nil && !isOpeningFromLibrary(modal)
     link?.isPaused = hidden
-    if !hidden && game != nil && speed == 1 { audio.start() }
+    if !hidden && game != nil { audio.start() }
   }
   // A first-time Metal compile can outlast the approach to an arena.
   // Keep the last drawable and pause input sampling at this exact tick.
@@ -965,13 +967,12 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       }
       tactile.update(game.original ? nil : (game.profile as? EmeraldProfile)?.encounter,
                      at: sender.targetTimestamp)
-      if speed == 1 { audio.sample(game) }
+      audio.sample(game)
       if game.pending {
         holdScene(game, at: sender.timestamp)
         return
       }
     }
-    if speed > 1 { gameClearAudio() }
     // Keep the last complete panel and its drawable together on a handoff.
     if game.awaitingPresentation { return }
     // HUD timers and the cartridge advance together, even on a 120 Hz panel.
