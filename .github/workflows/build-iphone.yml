@@ -2,12 +2,14 @@ name: Build controller and speed iPhone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [experiment-music-clock]
+    branches: [experimental-normal-music]
     paths:
       - '.github/workflows/build-iphone.yml'
       - 'ios/Platform/Core/GameCore.h'
       - 'ios/Platform/Core/GameDriver.h'
       - 'ios/Platform/Core/MusicClockProbe.h'
+      - 'ios/Platform/Core/MusicClockAdjust.h'
+      - 'ios/Tests/MusicClockAdjustTest.c'
       - 'ios/Tests/MusicClockProbe.c'
       - 'ios/Packages/Emerald/Sources/AudioSync.swift'
       - 'ios/Packages/Emerald/Sources/App.swift'
@@ -199,6 +201,9 @@ jobs:
           xcrun --sdk macosx clang -std=c11 -O2 -Wall -Wextra -Werror \
             -I ios/Platform/Core ios/Tests/MusicClockProbe.c -lm -o "$RUNNER_TEMP/MusicClockProbe"
           "$RUNNER_TEMP/MusicClockProbe"
+          xcrun --sdk macosx clang -std=c11 -O2 -Wall -Wextra -Werror \
+            -I ios/Platform/Core ios/Tests/MusicClockAdjustTest.c -lm -o "$RUNNER_TEMP/MusicClockAdjustTest"
+          "$RUNNER_TEMP/MusicClockAdjustTest"
       - name: Test every speed multiplier
         run: |
           set -euo pipefail

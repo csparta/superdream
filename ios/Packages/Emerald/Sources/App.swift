@@ -247,6 +247,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
   private let physicalGamepad = PhysicalGamepad()
   private static let speeds: [Double] = [1, 1.5, 2, 2.5, 3, 3.5, 4, 5]
   private var speed = 1.0
+  private var normalMusic = false
   private let speedButton = UIButton(type: .system)
   private let classicMenu = UIButton(type: .system)
   private var classicEligible = false
@@ -273,6 +274,11 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     }
     var speedMenu = speedActions
     if game?.profile is EmeraldProfile {
+      speedMenu.append(UIAction(title: "Normal-speed music (experimental)",
+                                image: UIImage(systemName: "music.note"),
+                                state: normalMusic ? .on : .off) { [weak self] _ in
+        self?.toggleNormalMusic()
+      })
       speedMenu.append(UIAction(title: "Music clock diagnostic", image: UIImage(systemName: "waveform")) { [weak self] _ in
         self?.showMusicProbe()
       })
@@ -300,13 +306,27 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     classicMenu.menu = UIMenu(children: classicActions)
     classicMenu.accessibilityValue = speedTitle(speed)
   }
+  private func toggleNormalMusic() {
+    let next = !normalMusic
+    if gameSetNormalMusicEnabled(next) {
+      normalMusic = next
+      configureSpeed()
+    } else {
+      let alert = UIAlertController(title: "Music clock unavailable",
+        message: "This cartridge is not supported for experimental music timing. Audio is unchanged.",
+        preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "Done", style: .default))
+      present(alert, animated: true)
+    }
+  }
+
   private func showMusicProbe() {
     guard game?.profile is EmeraldProfile, presentedViewController == nil else { return }
     var report = MusicClockReport()
     let ok = gameMusicClockProbe(&report)
     let message: String
     if ok {
-      message = "Players: \(report.players)\nBGM candidates: \(report.backgroundCandidates)\nActive candidates: \(report.activeCandidates)\nTempo scale: \(report.tempoScale)\nTempo ticks: \(report.tempoTicks)\nSequence clock: \(report.sequenceClock)\n\nRead-only diagnostic. Music remains unchanged."
+      message = "Players: \(report.players)\nBGM candidates: \(report.backgroundCandidates)\nActive candidates: \(report.activeCandidates)\nExact layout: \(report.identified == 1 ? "Yes" : "No")\nTempo scale: \(report.tempoScale)\nTempo ticks: \(report.tempoTicks)\nSequence clock: \(report.sequenceClock)\nAdjusted frames: \(report.adjustedFrames)\n\n\(normalMusic ? "Experimental music compensation enabled." : "Music compensation off.")"
     } else {
       message = "No supported player layout detected. Try while background music is playing. Music remains unchanged."
     }
@@ -740,6 +760,7 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     game = session
     classicEligible = false
     classicTouchControls = false
+    normalMusic = false
     speed = 1
     configureSpeed()
     unclaimedTicks = 0

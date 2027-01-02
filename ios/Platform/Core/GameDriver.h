@@ -9,16 +9,39 @@ static struct mCore *core;
 #include <mgba/core/blip_buf.h>
 #include <stdatomic.h>
 #include "GameReadImpl.h"
+#include "MusicClockAdjust.h"
+
+static bool musicClockSupported, musicClockEnabled;
+static double musicClockSpeed = 1.0;
+static uint32_t musicClockAdjustedFrames;
 
 static uint32_t musicProbeWord(void *context, uint32_t address) {
     (void)context;
     return core->busRead32(core, address);
 }
+static void musicProbeWriteByte(void *context, uint32_t address, uint8_t value) {
+    (void)context;
+    core->busWrite8(core, address, value);
+}
+static void musicProbeWriteHalf(void *context, uint32_t address, uint16_t value) {
+    (void)context;
+    core->busWrite16(core, address, value);
+}
+static MusicClockIO musicProbeIO(void) {
+    return (MusicClockIO){NULL, musicProbeWord, musicProbeWriteByte, musicProbeWriteHalf};
+}
+bool gameSetNormalMusicEnabled(bool enabled) {
+    musicClockEnabled = enabled && musicClockSupported;
+    musicClockAdjustedFrames = 0;
+    return !enabled || musicClockEnabled;
+}
 bool gameMusicClockProbe(MusicClockReport *out) {
     if (!out) return false;
     *out = (MusicClockReport){0};
     if (!core || core->platform(core) != mPLATFORM_GBA || !core->busRead32) return false;
-    return musicClockInspect(musicProbeWord, NULL, out);
+    bool valid = musicClockInspect(musicProbeWord, NULL, out);
+    if (valid) out->adjustedFrames = musicClockAdjustedFrames;
+    return valid;
 }
 
 // Single producer on the emulation thread, single consumer in AVAudioEngine.
@@ -34,6 +57,7 @@ void gameClearAudio(void){
 void gameSetAudioSpeed(double speed) {
     // The caller stops the consumer before changing the resampling factor.
     gameClearAudio();
+    musicClockSpeed = (speed >= 1.0 && speed <= 5.0) ? speed : 1.0;
     if (!core) return;
     for (int i = 0; i < 2; i++) {
         blip_t *channel = core->getAudioChannel(core, i);
@@ -91,6 +115,8 @@ int gameWidth(void){return width;}
 int gameHeight(void){return height;}
 double gameRate(void){return (double)core->frequency(core)/core->frameCycles(core);}
 void gameClose(void){
+    musicClockSupported = musicClockEnabled = false;
+    musicClockAdjustedFrames = 0;
     if(!core)return;
     releaseImage();
     mCoreConfigDeinit(&core->config);
@@ -120,6 +146,11 @@ int gameBoot(const char *rom,const char *save){
     memset(video,0,sizeof(video));
     core->setVideoBuffer(core,video,width);
     core->reset(core);
+    // The existing enhanced reader recognizes this exact BPEE revision.
+    // A different ROM, hack, or unsupported layout never receives writes.
+    GameReadPort musicPort;
+    musicClockSupported = gameReadPort(&musicPort) && musicPort.advanced &&
+        musicPort.crc32 == 0x1f1c08fbu && core->busRead32 && core->busWrite8 && core->busWrite16;
     core->setAudioBufferSize(core,4096);
     gameSetAudioSpeed(1.0);
     // GB selects its model during reset, which can turn off the SGB border.
@@ -133,7 +164,14 @@ bool gameRestore(const void *data,size_t length){
 bool gameSave(void *data){return core->saveState(core,data);}
 void gameStep(int buttons) {
   core->setKeys(core, buttons & (width == 240 ? 1023 : 255));
+  MusicClockFramePatch musicPatch;
+  bool adjusting = musicClockEnabled && musicClockSpeed > 1.0 &&
+    musicClockBegin(musicProbeIO(), musicClockSpeed, &musicPatch);
   core->runFrame(core);
+  if (adjusting) {
+      musicClockEnd(musicProbeIO(), &musicPatch);
+      ++musicClockAdjustedFrames;
+  }
   collectAudio();
 }
 const uint32_t *gameVideo(void){return video;}

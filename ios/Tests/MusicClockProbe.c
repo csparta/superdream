@@ -18,8 +18,8 @@ static void fakePlayer(uint32_t address, uint32_t count, uint32_t next, uint32_t
     put(address+4, 1);
     put(address+8, count);
     put(address+0x0c, 121);
-    put(address+0x1c, 75);
-    put(address+0x20, 256);
+    put(address+0x1c, (256u<<16)|150);
+    put(address+0x20, 150);
     put(address+0x2c, tracks);
     put(address+0x34, 0x68736d53);
     put(address+0x3c, next);
@@ -31,7 +31,7 @@ int main(void) {
     MusicClockReport r;
     assert(musicClockInspect(readWord, NULL, &r));
     assert(r.players==2 && r.backgroundCandidates==1 && r.activeCandidates==1);
-    assert(r.tempoScale==256 && r.tempoTicks==75 && r.sequenceClock==121);
+    assert(r.tempoScale==256 && r.tempoTicks==150 && r.sequenceClock==121);
     put(a+4, 0x80000000u);
     assert(musicClockInspect(readWord,NULL,&r) && r.activeCandidates==0 && r.tempoScale==0);
     put(a+4, 1); put(b+8, 10);

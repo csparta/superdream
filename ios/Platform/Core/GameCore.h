@@ -15,6 +15,8 @@ static inline double gameAudioSampleRate(double speed) {
 void gameSetAudioSpeed(double speed);
 // Experimental read-only diagnostic; never changes game audio or saves.
 bool gameMusicClockProbe(MusicClockReport *out);
+// Opt-in for the validated English cartridge only. No change at 1x.
+bool gameSetNormalMusicEnabled(bool enabled);
 void gameClose(void);
 int gameWidth(void);
 int gameHeight(void);
