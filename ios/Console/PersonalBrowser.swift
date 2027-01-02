@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct PersonalImport: View {
@@ -61,8 +62,8 @@ private func artworkSize(_ bytes: Int64) -> String {
 private struct PersonalBrowser: View {
   @Environment(\.dismiss) private var dismiss
   let session: PersonalSession
-  @State private var picker = PersonalInput.Kind.files
-  @State private var picking = false
+  @State private var localPicker: LocalArtworkPicker.Request?
+  @State private var picked: LocalArtworkPicker.Selection?
   @State private var repository = false
   @State private var discard = false
   @State private var exporting = false
@@ -103,17 +104,12 @@ private struct PersonalBrowser: View {
         }
       }
     }
-    .fileImporter(
-      isPresented: $picking, allowedContentTypes: types,
-      allowsMultipleSelection: picker == .files
-    ) { result in
-      do {
-        let urls = try result.get()
-        if !urls.isEmpty { session.scan(picker, urls: urls) }
-      } catch {
-        if (error as? CocoaError)?.code != .userCancelled {
-          session.message = error.localizedDescription
+    .sheet(item: $localPicker, onDismiss: finishLocalPick) { request in
+      LocalArtworkPicker(request: request) { urls in
+        if let urls {
+          picked = .init(kind: request.kind, urls: urls)
         }
+        localPicker = nil
       }
     }
     .sheet(isPresented: $repository) {
@@ -150,16 +146,14 @@ private struct PersonalBrowser: View {
     }
   }
 
-  private var types: [UTType] {
-    switch picker {
-    case .zip: return [.zip]
-    case .folder: return [.folder]
-    case .files, .github:
-      // Providers may have no registered GLB type. The inventory still
-      // enforces the extension and the reader verifies each selected GLB.
-      let glb = UTType(filenameExtension: "glb", conformingTo: .data) ?? .data
-      return [glb.isDynamic ? .data : glb]
+  private func finishLocalPick() {
+    guard let selection = picked else { return }
+    picked = nil
+    guard !selection.urls.isEmpty else {
+      session.message = "No files were returned by Files. Choose a local source and try again."
+      return
     }
+    session.scan(selection.kind, urls: selection.urls)
   }
 
   @ViewBuilder private var content: some View {
@@ -220,25 +214,64 @@ private struct PersonalBrowser: View {
           Divider()
           source("ZIP archive", "doc.zipper", .zip)
           Divider()
+          source("ZIP archive (copy instead)", "doc.on.doc", .zip, asCopy: true)
+          Divider()
           source("Folder", "folder", .folder)
+          Divider()
+          Button(action: scanLocalFolder) {
+            HStack(spacing: 14) {
+              Image(systemName: "internaldrive").frame(width: 26)
+              Text("Scan local import folder").foregroundStyle(.white)
+              Spacer()
+              Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+            }.frame(minHeight: 54).contentShape(Rectangle())
+          }
           Divider()
           source("GitHub repository", "link", .github)
         }.artworkCard()
         Text(
-          "Conversion happens on this device. Only the models you choose are downloaded from GitHub."
+          "Conversion happens on this device. Only the models you choose are downloaded from GitHub. If opening a ZIP in place stalls, try the copy option or scan the local import folder. Copies need extra free storage."
         )
         .font(.footnote).foregroundStyle(.secondary)
       }.padding(20)
     }
   }
 
-  private func source(_ name: String, _ icon: String, _ kind: PersonalInput.Kind) -> some View {
+  // A sandbox-local source bypasses the document picker and File Provider
+  // entirely. Keep it separate from the private game/save storage.
+  private func scanLocalFolder() {
+    do {
+      let root = URL.documentsDirectory.appendingPathComponent("Model Imports", isDirectory: true)
+      let manager = FileManager.default
+      try manager.createDirectory(at: root, withIntermediateDirectories: true)
+      let items = try manager.contentsOfDirectory(
+        at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+      guard !items.isEmpty else {
+        session.message = "In Files, open On My iPhone → Dream Console → Model Imports. Copy one ZIP or an extracted model folder there, then tap Scan local import folder again."
+        return
+      }
+      let archives = items.filter { $0.pathExtension.lowercased() == "zip" }
+      if archives.count == 1 {
+        session.scan(.zip, urls: archives)
+      } else if archives.isEmpty {
+        session.scan(.folder, urls: [root])
+      } else {
+        session.message = "Leave only one ZIP archive in Model Imports, then scan again. Your files have not been changed."
+      }
+    } catch {
+      session.message = "Unable to read Model Imports: " + error.localizedDescription
+    }
+  }
+
+  private func source(
+    _ name: String, _ icon: String, _ kind: PersonalInput.Kind, asCopy: Bool = false
+  ) -> some View {
     Button {
       if kind == .github {
         repository = true
       } else {
-        picker = kind
-        picking = true
+        picked = nil
+        localPicker = .init(kind: kind, asCopy: asCopy)
       }
     } label: {
       HStack(spacing: 14) {
@@ -367,6 +400,70 @@ private struct RepositoryEntry: View {
       .onAppear { focused = true }
     }.presentationDetents([.medium, .large])
   }
+}
+
+// Give each presentation a fixed mode rather than changing the content types
+// and the presentation binding together. Native delegate callbacks make the
+// selected URL(s) explicit before starting the existing importer.
+private struct LocalArtworkPicker: UIViewControllerRepresentable {
+  struct Request: Identifiable {
+    let id = UUID()
+    let kind: PersonalInput.Kind
+    let asCopy: Bool
+
+    var types: [UTType] {
+      switch kind {
+      case .zip: return [.zip]
+      case .folder: return [.folder]
+      case .files, .github:
+        let glb = UTType(filenameExtension: "glb", conformingTo: .data) ?? .data
+        return [glb.isDynamic ? .data : glb]
+      }
+    }
+  }
+
+  struct Selection {
+    let kind: PersonalInput.Kind
+    let urls: [URL]
+  }
+
+  let request: Request
+  let finished: ([URL]?) -> Void
+
+  final class Coordinator: NSObject, UIDocumentPickerDelegate {
+    let finished: ([URL]?) -> Void
+    private var completed = false
+
+    init(_ finished: @escaping ([URL]?) -> Void) { self.finished = finished }
+
+    private func complete(_ urls: [URL]?) {
+      guard !completed else { return }
+      completed = true
+      finished(urls)
+    }
+
+    func documentPicker(
+      _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
+    ) {
+      complete(urls)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+      complete(nil)
+    }
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator(finished) }
+
+  func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+    let picker = UIDocumentPickerViewController(
+      forOpeningContentTypes: request.types, asCopy: request.asCopy)
+    picker.allowsMultipleSelection = request.kind == .files
+    picker.delegate = context.coordinator
+    return picker
+  }
+
+  func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 }
 
 private struct ArtworkExport: UIViewControllerRepresentable {

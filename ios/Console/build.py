@@ -598,6 +598,10 @@ def identity(brand=None, source_install=False):
         "UILaunchScreen": {},
         "UIStatusBarHidden": True,
         "UIRequiresFullScreen": False,
+        # The local Model Imports folder is in Documents; game data and saves
+        # remain in private Library/Application Support.
+        "UIFileSharingEnabled": True,
+        "LSSupportsOpeningDocumentsInPlace": True,
         "UISupportedInterfaceOrientations": [
             "UIInterfaceOrientationPortrait",
             "UIInterfaceOrientationLandscapeLeft",

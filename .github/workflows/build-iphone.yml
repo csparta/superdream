@@ -5,6 +5,8 @@ on:
     branches: [controller-speed]
     paths:
       - '.github/workflows/build-iphone.yml'
+      - 'ios/Console/PersonalBrowser.swift'
+      - 'ios/Console/build.py'
 permissions:
   contents: read
 jobs:
@@ -103,6 +105,8 @@ jobs:
           test -d "$app"
           test -f "$app/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -Fx iPhoneOS
+          /usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$app/Info.plist" | grep -Fx true
+          /usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' "$app/Info.plist" | grep -Fx true
           mkdir -p "$RUNNER_TEMP/package/Payload" "$RUNNER_TEMP/output"
           ditto "$app" "$RUNNER_TEMP/package/Payload/superdream.app"
           cd "$RUNNER_TEMP/package"
