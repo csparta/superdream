@@ -2,13 +2,15 @@ name: Build controller and speed iPhone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [controller-speed-audio]
+    branches: [controller-speed-audio-navigation]
     paths:
       - '.github/workflows/build-iphone.yml'
       - 'ios/Platform/Core/GameCore.h'
       - 'ios/Platform/Core/GameDriver.h'
       - 'ios/Packages/Emerald/Sources/AudioSync.swift'
       - 'ios/Packages/Emerald/Sources/App.swift'
+      - 'ios/Packages/Emerald/Sources/EncounterHUD.swift'
+      - 'ios/Packages/Emerald/Sources/PairedBattle.swift'
       - 'ios/Tests/FastForwardAudioProbe.c'
 permissions:
   contents: read
@@ -59,7 +61,87 @@ jobs:
             pad = Pad(keys: 512, taps: 512, stick: .zero)
             state.merge(4, axis: V2(0, 1), free: false, into: &pad)
             precondition(pad.keys == 512 | 4 | 128 && pad.taps == 512 | 4)
-            print("Controller state tests passed")
+            // Simulate the ROM's 2x2 cursor and read it back every tick.
+            // Both physical sources share the same axis/merge path.
+            for count in [3, 4] {
+              for speed in [1, 2, 5] {
+                var nav = PhysicalPadState()
+                var cursor = 0
+                var frame = 0
+                var inputEdges = 0
+                var lastKey: Int32 = 0
+                let id = BattleControllerRow.Identity.single(count == 4 ? 4 : 5, count)
+                func step(_ x: Float, _ y: Float = 0, buttons: Int32 = 0) -> Pad {
+                  var p = Pad()
+                  nav.merge(buttons, axis: PhysicalPadState.axis(x, y), free: false,
+                            row: BattleControllerRow(identity: id, cursor: cursor, count: count),
+                            now: Double(frame / speed) / 60, into: &p)
+                  frame += 1
+                  let key = p.keys & 240
+                  if key != 0 {
+                    precondition(lastKey == 0, "Missing release between ROM edges")
+                    inputEdges += 1
+                    let candidate: Int
+                    switch key {
+                    case 16, 32: candidate = cursor ^ 1
+                    case 64, 128: candidate = cursor ^ 2
+                    default: preconditionFailure("Unexpected diagonal")
+                    }
+                    if candidate < count { cursor = candidate }
+                  }
+                  lastKey = key
+                  return p
+                }
+                func move(_ x: Float, expected: Int, expectedEdges: Int) {
+                  let start = inputEdges
+                  for _ in 0..<8 { _ = step(x, 0) }
+                  precondition(cursor == expected, "Wrong row neighbor at speed \\(speed)")
+                  precondition(inputEdges - start == expectedEdges)
+                  _ = step(0)
+                }
+                move(1, expected: 1, expectedEdges: 1)
+                move(1, expected: 2, expectedEdges: 2)
+                if count == 4 { move(1, expected: 3, expectedEdges: 1) }
+                move(1, expected: count - 1, expectedEdges: 0)
+                _ = step(0, 1)
+                precondition(cursor == count - 1)
+                _ = step(0)
+                if count == 4 { move(-1, expected: 2, expectedEdges: 1) }
+                move(-1, expected: 1, expectedEdges: 2)
+                move(-1, expected: 0, expectedEdges: 1)
+                move(-1, expected: 0, expectedEdges: 0)
+                move(1, expected: 1, expectedEdges: 1)
+                // Holding A during the crossing cannot confirm an intermediate.
+                precondition(step(1, buttons: 1).keys & 1 == 0)
+                for _ in 0..<6 { precondition(step(1, buttons: 1).keys & 1 == 0) }
+                precondition(cursor == 2)
+                _ = step(0)
+                precondition(step(0, buttons: 1).taps & 1 == 1)
+              }
+            }
+            // A held direction repeats at real-time intervals, not every
+            // accelerated emulation frame. Owner changes discard old routes.
+            var repeated = PhysicalPadState()
+            let first = BattleControllerRow(identity: .paired(1, 4), cursor: 0, count: 4)
+            let second = BattleControllerRow(identity: .paired(1, 4), cursor: 1, count: 4)
+            let nextOwner = BattleControllerRow(identity: .paired(2, 4), cursor: 0, count: 4)
+            func repeatStep(_ row: BattleControllerRow, _ time: Double) -> Int32 {
+              var p = Pad()
+              repeated.merge(0, axis: V2(1, 0), free: false, row: row, now: time, into: &p)
+              return p.keys
+            }
+            precondition(repeatStep(first, 0) == 16)
+            precondition(repeatStep(second, 0) == 0)
+            precondition(repeatStep(second, 0.31) == 0)
+            precondition(repeatStep(second, 0.32) == 128)
+            precondition(repeatStep(nextOwner, 0.33) == 0)
+            precondition(repeatStep(nextOwner, 0.34) == 0)
+            // Keep native vertical direction in menus without a horizontal row.
+            var native = PhysicalPadState()
+            pad = Pad()
+            native.merge(0, axis: V2(0, 1), free: false, into: &pad)
+            precondition(pad.keys == 128)
+            print("Controller state and horizontal battle navigation tests passed")
           }
           test()
           """

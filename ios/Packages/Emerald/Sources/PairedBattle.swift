@@ -939,6 +939,7 @@ final class PairedBattleHUD: UIView {
   private var generation: UInt64?
   private var pressed: UInt64?
   var stage: CGRect { layout?.stage ?? .zero }
+  var controllerUsesWideRow: Bool { layout?.wide == true }
 
   override init(frame: CGRect) {
     super.init(frame: frame)

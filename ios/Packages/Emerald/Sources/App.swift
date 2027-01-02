@@ -42,10 +42,75 @@ private struct GameSurface: UIViewControllerRepresentable {
 // The same cartridge Pad drives every enhanced scene, including native panels.
 // Keep the hardware state separate from touch so release/disconnect cannot
 // leave a key held and one input source cannot release the other's keys.
+private struct BattleControllerRow {
+  enum Identity: Equatable {
+    case single(Int32, Int)
+    case paired(UInt64, Int)
+  }
+  let identity: Identity
+  let cursor: Int
+  let count: Int
+}
+
+// Navigate the visible horizontal row, but let the ROM own the cursor.
+// Bridge its two-column layout with individual key edges, reading the
+// live cursor after each edge. Never confirm an intermediate selection.
 private struct PhysicalPadState {
   private var previous: Int32 = 0
+  private var previousDirection: Int32 = 0
+  private var rowIdentity: BattleControllerRow.Identity?
+  private var target: Int?
+  private var release = false
+  private var remaining = 0
+  private var repeatAt = 0.0
+  private var blockedButtons: Int32 = 0
 
-  mutating func reset() { previous = 0 }
+  mutating func reset() { self = PhysicalPadState() }
+
+  private mutating func clearRoute() {
+    target = nil
+    release = false
+    remaining = 0
+  }
+
+  private mutating func rowDirection(_ direction: Int32, row: BattleControllerRow,
+                                     now: Double, cancel: Bool) -> Int32 {
+    if rowIdentity != row.identity {
+      clearRoute()
+      rowIdentity = row.identity
+      repeatAt = now + 0.32
+    }
+    guard row.count >= 3, row.count <= 4, (0..<row.count).contains(row.cursor), !cancel else {
+      clearRoute()
+      return 0
+    }
+    if target == row.cursor { target = nil }
+    let horizontal = direction == 16 || direction == 32
+    if horizontal && direction != previousDirection {
+      // A new press can reverse the requested direction.
+      target = min(row.count - 1, max(0, row.cursor + (direction == 16 ? 1 : -1)))
+      remaining = 24
+      repeatAt = now + 0.32
+    } else if horizontal && target == nil && now >= repeatAt {
+      target = min(row.count - 1, max(0, row.cursor + (direction == 16 ? 1 : -1)))
+      remaining = 24
+      repeatAt = now + 0.12
+    }
+    if release {
+      release = false
+      return 0
+    }
+    guard let goal = target, goal != row.cursor, remaining > 0 else {
+      clearRoute()
+      return 0
+    }
+    remaining -= 1
+    release = true
+    // Three moves leave the bottom-right slot empty.
+    if row.count == 3 && row.cursor == 1 && goal == 2 { return 32 }
+    if goal / 2 != row.cursor / 2 { return goal > row.cursor ? 128 : 64 }
+    return goal > row.cursor ? 16 : 32
+  }
 
   static func axis(_ x: Float, _ y: Float) -> V2 {
     let v = V2(x, y)
@@ -62,19 +127,29 @@ private struct PhysicalPadState {
       : (axis.y > 0 ? 128 : 64)
   }
 
-  mutating func merge(_ held: Int32, axis: V2, free: Bool, into pad: inout Pad) {
-    pad.keys |= held
-    pad.taps |= held & ~previous
-    previous = held
-    if axis != .zero {
-      if free {
-        pad.stick = axis
-      } else {
-        // Menus and battles use the cartridge's cardinal cursor, not a
-        // separate overlay cursor or diagonal movement.
-        pad.keys |= Self.direction(axis)
+  mutating func merge(_ held: Int32, axis: V2, free: Bool,
+                      row: BattleControllerRow? = nil, now: Double = 0, into pad: inout Pad) {
+    let direction = Self.direction(axis)
+    defer { previousDirection = direction }
+    var buttons = held
+    blockedButtons &= held
+    if let row, !free {
+      let pulse = rowDirection(direction, row: row, now: now, cancel: held & 2 != 0)
+      if target != nil || pulse != 0 {
+        // A and Select cannot act on a temporary intermediate cursor.
+        blockedButtons |= held & 5
       }
+      pad.keys |= pulse
+    } else {
+      clearRoute()
+      rowIdentity = nil
+      if free { pad.stick = axis == .zero ? pad.stick : axis }
+      else { pad.keys |= direction }
     }
+    buttons &= ~blockedButtons
+    pad.keys |= buttons
+    pad.taps |= buttons & ~previous
+    previous = buttons
   }
 }
 // END controller input
@@ -94,7 +169,7 @@ private final class PhysicalGamepad {
     return held && !speedHeld
   }
 
-  func merge(into pad: inout Pad, free: Bool) {
+  func merge(into pad: inout Pad, free: Bool, row: BattleControllerRow?, now: Double) {
     let candidates = GCController.controllers()
     let selected = candidates.first { $0 === controller && $0.extendedGamepad != nil }
       ?? candidates.first { $0.extendedGamepad != nil }
@@ -113,7 +188,7 @@ private final class PhysicalGamepad {
 
     let dpad = PhysicalPadState.axis(gamepad.dpad.xAxis.value, -gamepad.dpad.yAxis.value)
     let stick = PhysicalPadState.axis(gamepad.leftThumbstick.xAxis.value, -gamepad.leftThumbstick.yAxis.value)
-    state.merge(held, axis: dpad == .zero ? stick : dpad, free: free, into: &pad)
+    state.merge(held, axis: dpad == .zero ? stick : dpad, free: free, row: row, now: now, into: &pad)
   }
 }
 
@@ -896,6 +971,25 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
     }
   }
 
+  private func controllerBattleRow(_ game: Session, field: EmeraldProfile?) -> BattleControllerRow? {
+    guard !game.original, !game.panels.replacesBattleHUD else { return nil }
+    if game.pair.active {
+      guard pairHUD.controllerUsesWideRow, let page = game.pair.page,
+        page.mode == .action || page.mode == .moves,
+        page.options.count >= 3,
+        page.options.map(\.index) == Array(0..<page.options.count)
+      else { return nil }
+      return BattleControllerRow(identity: .paired(game.pair.generation, page.options.count),
+                                 cursor: page.cursor, count: page.options.count)
+    }
+    guard encounterHUD.controllerUsesWideRow, let e = field?.encounter,
+      e.mode == 4 || e.mode == 5, e.duel.lesson == nil
+    else { return nil }
+    let count = e.mode == 4 ? 4 : (e.duel.active ? e.duel.moves.count : 2)
+    guard count >= 3 else { return nil }
+    return BattleControllerRow(identity: .single(e.mode, count), cursor: Int(e.cursor), count: count)
+  }
+
   @objc func tick(_ sender: CADisplayLink) {
     guard let game, screen.bounds.width > 0 else { return }
     last = sender.timestamp
@@ -945,7 +1039,10 @@ final class GameController: UIViewController, UIAdaptivePresentationControllerDe
       // emulated tick, restore touch holds but never replay consumed taps.
       let touchPad = game.pad
       let free = !game.original && living && stage == .walking && field?.walksFreely == true
-      if unclaimedTicks == 0 { physicalGamepad.merge(into: &game.pad, free: free) }
+      if unclaimedTicks == 0 {
+        physicalGamepad.merge(into: &game.pad, free: free,
+                              row: controllerBattleRow(game, field: field), now: sender.timestamp)
+      }
       game.tick()
       game.pad = touchPad
       game.pad.taps = 0

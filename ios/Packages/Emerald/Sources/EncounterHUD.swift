@@ -788,6 +788,24 @@ final class EncounterHUD: UIView {
     board.settle([item(enemy, false), item(status, true)], in: area, calm: beat != nil,
                  quiet: UIAccessibility.isReduceMotionEnabled)
   }
+  private func controlArea(_ layout: Layout) -> CGRect {
+    let safe = bounds.inset(by: safeAreaInsets).insetBy(dx: 12, dy: 9)
+    let split = layout.mode == .book || layout.mode == .table
+    var controls = safe
+    if bounds.height > bounds.width && layout.mode != .book {
+      controls.origin.x = 17
+      controls.size.width = bounds.width - 34
+    }
+    return split ? controls.intersection(layout.deck.insetBy(dx: 12, dy: 12)) : controls
+  }
+
+  private func wideRow(_ area: CGRect) -> Bool { area.width > 590 && area.height < 440 }
+
+  var controllerUsesWideRow: Bool {
+    guard let layout else { return false }
+    return wideRow(controlArea(layout))
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     commands.frame = bounds
@@ -801,7 +819,7 @@ final class EncounterHUD: UIView {
       controls.origin.x = 17
       controls.size.width = bounds.width - 34
     }
-    let area = split ? controls.intersection(layout.deck.insetBy(dx: 12, dy: 12)) : controls
+    let area = controlArea(layout)
     let focus = safe.intersection(layout.screen)
     guard !area.isEmpty, !focus.isEmpty else { return }
     // Clips and snapshots are local to the previous deck size.
@@ -821,7 +839,7 @@ final class EncounterHUD: UIView {
       resultText
       ? banner.bounds.insetBy(dx: bannerWidth * 0.12, dy: 9)
       : CGRect(x: 8, y: 20, width: 152, height: 32)
-    let wide = area.width > 590 && area.height < 440
+    let wide = wideRow(area)
     let count = keys.filter { !$0.isHidden }.count
     let rows = !wide && (e.mode == 4 || (e.mode == 5 && count > 2)) ? 2 : 1
     let cols = max(1, (count + rows - 1) / rows)
